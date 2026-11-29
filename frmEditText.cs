@@ -70,7 +70,7 @@ namespace CV_app
 
         private void cbValue_SelectedIndexChanged(object sender, EventArgs e)
         {
-
+            _value = cbValue.Text;
         }
 
         private void txtValue_TextChanged(object sender, EventArgs e)
@@ -82,11 +82,23 @@ namespace CV_app
         {
             if (_value != value)
             {
-
-                GlobalVar.ZAppParam_CCDs[ename].value = _value;
-                GlobalVar.frmSetting.BuildDataGridView();
-                GlobalVar.log.AppandText("修改参数" + ename + ":由" + value+"修改为"+_value);
-                this.Close();
+                try
+                {
+                    GlobalVar.ZAppParam_CCDs[ename].value = _value;
+                    GlobalVar.frmSetting.BuildDataGridView();
+                    GlobalVar.log.AppandText("修改参数" + ename + ":由" + value + "修改为" + _value);
+                    this.Close();
+                }
+                catch (Exception ex)
+                {
+                    GlobalVar.log.AppandText("保存参数失败：" + ex.Message);
+                    MessageBox.Show(
+                        this,
+                        "保存参数失败：" + ex.Message,
+                        "参数保存失败",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
             else
             {

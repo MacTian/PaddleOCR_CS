@@ -1,153 +1,284 @@
+using CV_app.Core;
 using Emgu.CV;
 using Emgu.CV.CvEnum;
 using Emgu.CV.Structure;
 using OcrLiteLib;
 using System;
 using System.Drawing;
-using System.Text.RegularExpressions;
-using System.Windows.Forms;
+using System.Globalization;
 
 namespace CV_app
 {
     internal class ReadOCR
     {
-        private Database database = new Database();
-        string markcontent;
+        private readonly Database database = new Database();
+
         public Rectangle createROI(Mat image)
         {
-            try
-            {
-                double visionox, visionoy, visionor, laserox, laseroy, scale, lasercx, lasercy, laserca, lasercb, rangex, rangey;
-                string[] info = database.getValue("mark_data").Split('$');
-                lasercx = Convert.ToDouble((info[1]));
-                lasercy = Convert.ToDouble((info[2]));
-                laserca = Convert.ToDouble((info[3]));
-                lasercb = Convert.ToDouble((info[4]));
-                Console.WriteLine("cx:" + lasercx + "\r\ncy:" + lasercy + "\r\nca:" + laserca + "\r\ncb:" + lasercb);
-                for (int i = 5; i < info.Length; i++)
-                {
-                    markcontent += info[i];
-                }
+            string[] info = database.getValue("mark_data").Split('$');
+            if (info.Length < 5)
+                throw new InvalidOperationException("标刻数据格式不完整。");
 
-                visionox = Convert.ToDouble(database.getValue("visionox"));
-                visionoy = Convert.ToDouble(database.getValue("visionoy"));
-                visionor = Convert.ToDouble(database.getValue("visionor"));
-                laserox = Convert.ToDouble(database.getValue("laserox"));
-                laseroy = Convert.ToDouble(database.getValue("laseroy"));
-                scale = Convert.ToDouble(database.getValue("scale"));
-                rangex = Convert.ToDouble(database.getValue("rangex"));
-                rangey = Convert.ToDouble(database.getValue("rangey"));
+            double lasercx = ConvertToDouble(info[1]);
+            double lasercy = ConvertToDouble(info[2]);
+            double laserca = ConvertToDouble(info[3]);
+            double lasercb = ConvertToDouble(info[4]);
+            double visionox = ConvertToDouble(database.getValue("visionox"));
+            double visionoy = ConvertToDouble(database.getValue("visionoy"));
+            double visionor = ConvertToDouble(database.getValue("visionor"));
+            double laserox = ConvertToDouble(database.getValue("laserox"));
+            double laseroy = ConvertToDouble(database.getValue("laseroy"));
+            double scale = ConvertToDouble(database.getValue("scale"));
+            double rangex = ConvertToDouble(database.getValue("rangex"));
+            double rangey = ConvertToDouble(database.getValue("rangey"));
 
-                //lasercx = Convert.ToDouble(database.getValue("lasercx"));
-                //lasercy = Convert.ToDouble(database.getValue("visionoy"));
-                //laserca = Convert.ToDouble(database.getValue("laserca"));
-                //lasercb = Convert.ToDouble(database.getValue("lasercb"));
+            double rx = visionox + (lasercx - laserox) * scale
+                - visionor - rangex * scale;
+            double ry = visionoy - (lasercy - laseroy) * scale
+                + visionor + rangey * scale;
+            double ra = laserca * scale + rangex * scale * 2;
+            double rb = lasercb * scale + rangey * scale * 2;
+            var region = new Rectangle(
+                (int)rx,
+                (int)ry - (int)rb,
+                Math.Max(1, (int)ra),
+                Math.Max(1, (int)rb));
 
-                double rx = visionox + (lasercx - laserox) * scale - visionor - rangex * scale;
-                double ry = visionoy - (lasercy - laseroy) * scale + visionor + rangey * scale;
-                double ra = laserca * scale + rangex * scale * 2;
-                double rb = lasercb * scale + rangey * scale * 2;
-                Console.WriteLine("rx:" + rx + "\r\nry:" + ry + "\r\nra:" + ra + "\r\nrb:" + rb);
-                Rectangle tmp = new Rectangle((int)rx, (int)ry - (int)rb, (int)ra, (int)rb);
-                //Rectangle tmp = new Rectangle((int)rx, (int)ry, (int)ra, (int)rb);
-                CvInvoke.Rectangle(image, tmp, new MCvScalar(255, 0, 0), 1);
-                return tmp;
-            }
-            catch (Exception)
-            {
-
-                throw;
-            }
-
+            CvInvoke.Rectangle(image, region, new MCvScalar(255, 0, 0), 1);
+            return region;
         }
 
         public OcrResult recognizeText(Mat image)
         {
-            if (GlobalVar.ocrEngin == null)
+            if (GlobalVar.ocrEngin == null || image == null || image.IsEmpty)
+                return null;
+
+            try
             {
-                MessageBox.Show("未初始化，无法执行!");
+                if (image.Height < 96 || image.Width < 96)
+                    resizeImage(image);
+
+                lock (GlobalVar.OcrEngineLock)
+                {
+                    if (GlobalVar.ocrEngin == null)
+                        return null;
+                    return GlobalVar.ocrEngin.DetectAndRecognize(
+                        image,
+                        0,
+                        1024,
+                        0.7f,
+                        0.3f,
+                        2.0f,
+                        true,
+                        false);
+                }
+            }
+            catch (Exception ex)
+            {
+                GlobalVar.log.AppandText("OCR失败：" + ex.Message);
                 return null;
             }
-            if (image.Height < 96 || image.Width<96)
-                resizeImage(image);
-            int padding = 0;
-            int imgResize = 1024;
-            float boxScoreThresh = 0.7f;
-            float boxThresh = 0.3f;
-            float unClipRatio = 2.0f;
-            bool doAngle = true;
-            bool mostAngle = false;
-            return GlobalVar.ocrEngin.DetectAndRecognize(image, padding, imgResize, boxScoreThresh, boxThresh, unClipRatio, doAngle, mostAngle);
         }
 
         public bool checkResult(string str)
         {
-            markcontent = database.getValue("lasercontent");
-            Console.WriteLine("result:" + str + "\r\nmarkcontent:" + markcontent);
-            if (null != markcontent)
+            string expected = database.getValue("lasercontent");
+            bool isNg;
+            string actual;
+            string normalizedExpected;
+            bool configurationValid = OcrResultEvaluator.TryEvaluate(
+                str,
+                expected,
+                out isNg,
+                out actual,
+                out normalizedExpected);
+
+            GlobalVar.log.AppandText("标刻OCR:" + normalizedExpected);
+            GlobalVar.log.AppandText("读取OCR:" + actual);
+
+            if (!configurationValid)
             {
-                markcontent = Regex.Replace(markcontent, @"[\s]", "");
-                GlobalVar.log.AppandText("标刻OCR:" + markcontent);
-            }
-            if (null != str)
-            {
-                str = Regex.Replace(str, @"[\s]", "");
-                GlobalVar.log.AppandText("读取OCR:" +str);
-            }
-            Console.WriteLine("[" + str + "][" + markcontent + "]");
-            if (str == markcontent)
-            {
-                return false;
-            }
-            else
-            {
+                GlobalVar.log.AppandText("OCR比对失败：标刻内容为空");
                 GlobalVar.iNG += 1;
                 return true;
             }
 
+            if (isNg)
+                GlobalVar.iNG += 1;
+            return isNg;
         }
 
-        public Rectangle matchTemplate(Mat source)
+        public bool TryMatchTemplate(
+            Mat source,
+            out Rectangle ocrRegion,
+            out string error)
         {
-            int Xstart, Ystart, Swidth, Sheight,Xoffset,Yoffset,Woffset,Hoffset;
-            Xstart = Convert.ToInt32(database.getValue("xstart"));
-            Ystart = Convert.ToInt32(database.getValue("ystart"));
-            Swidth = Convert.ToInt32(database.getValue("swidth"));
-            Sheight = Convert.ToInt32(database.getValue("sheight"));
-            Xoffset = Convert.ToInt32(database.getValue("xoffset"));
-            Yoffset = Convert.ToInt32(database.getValue("yoffset"));
-            Woffset = Convert.ToInt32(database.getValue("woffset"));
-            Hoffset = Convert.ToInt32(database.getValue("hoffset"));
-            Mat srcImage = source;
-            Mat template = GlobalVar.templateImg;
-            Mat dstImage = new Mat();
-            Rectangle searchRegion = new Rectangle(Xstart, Ystart,Swidth, Sheight);
-            srcImage = new Mat(source, searchRegion);
+            ocrRegion = new Rectangle();
+            error = "";
+            Mat template = null;
 
-            CvInvoke.MatchTemplate(srcImage, template, dstImage, TemplateMatchingType.CcoeffNormed);
-            //CvInvoke.MatchTemplate(source, template, dstImage, TemplateMatchingType.Sqdiff);
-            CvInvoke.Normalize(dstImage, dstImage, 0, 1, NormType.MinMax);
-            double minValue = 0, maxValue = 0;
-            Point minLocation = new Point(0, 0), maxLocation = new Point(0, 0);
-            Point matchLocation = new Point(0, 0);
-            CvInvoke.MinMaxLoc(dstImage, ref minValue, ref maxValue, ref minLocation, ref maxLocation);
-            matchLocation = maxLocation;
-            Rectangle rstRegion = new Rectangle(matchLocation.X + Xstart,matchLocation.Y + Ystart, template.Width, template.Height);
-            Rectangle ocrRegion = new Rectangle(rstRegion.X - Xoffset,rstRegion.Y - Yoffset, Woffset, Hoffset);
-            return ocrRegion;
+            try
+            {
+                if (source == null || source.IsEmpty)
+                {
+                    error = "采集图像为空。";
+                    return false;
+                }
+
+                lock (GlobalVar.TemplateLock)
+                {
+                    if (GlobalVar.templateImg == null
+                        || GlobalVar.templateImg.IsEmpty)
+                    {
+                        error = "模板图片未初始化。";
+                        return false;
+                    }
+
+                    template = GlobalVar.templateImg.Clone();
+                }
+
+                int xstart = ConvertToInt(database.getValue("xstart"));
+                int ystart = ConvertToInt(database.getValue("ystart"));
+                int swidth = ConvertToInt(database.getValue("swidth"));
+                int sheight = ConvertToInt(database.getValue("sheight"));
+
+                PixelRectangle search;
+                if (!TemplateMatchPolicy.TryResolveSearchRegion(
+                    source.Width,
+                    source.Height,
+                    xstart,
+                    ystart,
+                    swidth,
+                    sheight,
+                    template.Width,
+                    template.Height,
+                    out search,
+                    out error))
+                {
+                    return false;
+                }
+
+                using (Mat searchImage = new Mat(
+                    source,
+                    new Rectangle(search.X, search.Y, search.Width, search.Height)))
+                using (Mat result = new Mat())
+                {
+                    CvInvoke.MatchTemplate(
+                        searchImage,
+                        template,
+                        result,
+                        TemplateMatchingType.CcoeffNormed);
+
+                    double minValue = 0;
+                    double maxValue = 0;
+                    Point minLocation = new Point();
+                    Point maxLocation = new Point();
+                    CvInvoke.MinMaxLoc(
+                        result,
+                        ref minValue,
+                        ref maxValue,
+                        ref minLocation,
+                        ref maxLocation);
+
+                    double threshold = ConvertToDouble(
+                        database.getValue("matchthreshold"));
+                    if (!TemplateMatchPolicy.IsMatchAccepted(maxValue, threshold))
+                    {
+                        error = string.Format(
+                            CultureInfo.InvariantCulture,
+                            "模板匹配置信度不足：{0:F3}，阈值 {1:F3}。",
+                            maxValue,
+                            threshold);
+                        return false;
+                    }
+
+                    int matchX = search.X + maxLocation.X;
+                    int matchY = search.Y + maxLocation.Y;
+                    int offsetX = ConvertToInt(database.getValue("xoffset"));
+                    int offsetY = ConvertToInt(database.getValue("yoffset"));
+                    int width = ConvertToInt(database.getValue("woffset"));
+                    int height = ConvertToInt(database.getValue("hoffset"));
+
+                    PixelRectangle resolved;
+                    if (!TemplateMatchPolicy.TryResolveOcrRegion(
+                        source.Width,
+                        source.Height,
+                        matchX,
+                        matchY,
+                        template.Width,
+                        template.Height,
+                        offsetX,
+                        offsetY,
+                        width,
+                        height,
+                        out resolved,
+                        out error))
+                    {
+                        return false;
+                    }
+
+                    ocrRegion = new Rectangle(
+                        resolved.X,
+                        resolved.Y,
+                        resolved.Width,
+                        resolved.Height);
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = "模板匹配失败：" + ex.Message;
+                return false;
+            }
+            finally
+            {
+                if (template != null)
+                    template.Dispose();
+            }
         }
 
-        public void resizeImage(Mat src)
+        public ImageResizePlan resizeImage(Mat src)
         {
-            double scale;
-            if (src.Height < 96)
-                scale = 256 / src.Height;
-            else
-                scale = 256 / src.Width;
+            ImageResizePlan plan = ImageResizeCalculator.Calculate(
+                src.Width,
+                src.Height,
+                256);
 
-            CvInvoke.Resize(src, src, new Size((int)(src.Width * scale), (int)(src.Height * scale)));
-            GlobalVar.log.AppandText("区域较小，缩放:" + scale.ToString());
-            //CvInvoke.Imwrite("D:\\tmp.bmp", src);
+            if (!plan.NeedsResize)
+                return plan;
+
+            CvInvoke.Resize(
+                src,
+                src,
+                new Size(plan.Width, plan.Height));
+            GlobalVar.log.AppandText(
+                "区域较小，缩放:" + plan.Scale.ToString(
+                    "F3",
+                    CultureInfo.InvariantCulture));
+            return plan;
+        }
+
+        private static int ConvertToInt(string value)
+        {
+            int result;
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
+                throw new FormatException("参数不是有效整数：" + value);
+            return result;
+        }
+
+        private static double ConvertToDouble(string value)
+        {
+            double result;
+            if (!double.TryParse(
+                value,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out result))
+            {
+                throw new FormatException("参数不是有效数字：" + value);
+            }
+
+            return result;
         }
     }
 }

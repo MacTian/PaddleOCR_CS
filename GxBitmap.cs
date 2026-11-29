@@ -8,10 +8,9 @@ using System.Windows.Forms;
 
 namespace CV_app
 {
-    public class GxBitmap
+    public class GxBitmap : IDisposable
     {
         private IGXDevice m_objIGXDevice = null;                ///<设备对像
-        private PictureBox m_pic_ShowImage = null;                ///<图片显示控件
         private bool m_bIsColor = false;               ///<是否支持彩色相机
         private byte[] m_byMonoBuffer = null;                ///<黑白相机buffer
         private byte[] m_byColorBuffer = null;                ///<彩色相机buffer
@@ -30,8 +29,7 @@ namespace CV_app
         private const uint SRCCOPY = 0x00CC0020;
         private CWin32Bitmaps.BITMAPINFO m_objBitmapInfo = new CWin32Bitmaps.BITMAPINFO();
         private IntPtr m_pBitmapInfo = IntPtr.Zero;
-        private Graphics m_objGC = null;
-        private IntPtr m_pHDC = IntPtr.Zero;
+        private bool disposed;
 
         /// <summary>
         /// 构造函数用于初始化设备对象与PictureBox控件对象
@@ -110,6 +108,25 @@ namespace CV_app
             }
             m_pBitmapInfo = Marshal.AllocHGlobal(2048);
             Marshal.StructureToPtr(m_objBitmapInfo, m_pBitmapInfo, false);
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+            if (m_bitmapForSave != null)
+            {
+                m_bitmapForSave.Dispose();
+                m_bitmapForSave = null;
+            }
+
+            if (m_pBitmapInfo != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(m_pBitmapInfo);
+                m_pBitmapInfo = IntPtr.Zero;
+            }
         }
 
         /// <summary>
@@ -330,6 +347,8 @@ namespace CV_app
             }
             else
             {
+                if (m_bitmapForSave != null)
+                    m_bitmapForSave.Dispose();
                 __CreateBitmap(out m_bitmapForSave, m_nWidth, m_nHeigh, m_bIsColor);
                 __UpdateBitmap(m_bitmapForSave, byBuffer, m_nWidth, m_nHeigh, m_bIsColor);
             }
@@ -521,7 +540,11 @@ namespace CV_app
             {
                 for (int i = 0; i < bitmap.Height; ++i)
                 {
-                    Marshal.Copy(byBuffer, i * nImageStride, new IntPtr(ptrBmp.ToInt64() + i * bmpData.Stride), m_nWidth);
+                    Marshal.Copy(
+                        byBuffer,
+                        i * nImageStride,
+                        new IntPtr(ptrBmp.ToInt64() + i * bmpData.Stride),
+                        nImageStride);
                 }
             }
             //BitmapData解锁

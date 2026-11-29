@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CV_app.Core;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -15,6 +16,7 @@ namespace CV_app
         private Image newbitmap;
         private List<string> imagelist;
         private string imgPath;
+        private readonly Database database = new Database();
 
         public ImageView()
         {
@@ -181,7 +183,22 @@ namespace CV_app
 
             // Get the items from the file system, and add each of them to the ListView,
             // complete with their corresponding name and icon indices.
-            string[] s = Directory.GetFileSystemEntries(@"D:\NG");
+            string root;
+            try
+            {
+                root = PathResolver.ResolveAgainstBase(
+                    AppDomain.CurrentDomain.BaseDirectory,
+                    database.getValue("imagespath"));
+                if (!Directory.Exists(root))
+                    Directory.CreateDirectory(root);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法打开图像目录：" + ex.Message);
+                return;
+            }
+
+            string[] s = Directory.GetFileSystemEntries(root);
             foreach (string file in s)
             {
                 IntPtr himl = NativeMethods.SHGetFileInfo(file,
@@ -251,10 +268,36 @@ namespace CV_app
 
         private void listView1_DoubleClick(object sender, EventArgs e)
         {
+            if (listView1.SelectedItems.Count == 0)
+                return;
+
             string sfolder = listView1.SelectedItems[0].Text; //SelectedItems.Count就是：取得值，表示SelectedItems集合的物件数目。
-            filePath = "D:/NG/" + sfolder;//获取目录path
-            imagelist = GetImgCollection(filePath);
+            string root = PathResolver.ResolveAgainstBase(
+                AppDomain.CurrentDomain.BaseDirectory,
+                database.getValue("imagespath"));
+            filePath = Path.Combine(root, sfolder);
+            if (Directory.Exists(filePath))
+                imagelist = GetImgCollection(filePath);
+            else
+                imagelist = new List<string> { filePath };
+
+            if (imagelist.Count == 0)
+            {
+                MessageBox.Show("该目录没有可查看图片。");
+                return;
+            }
+
             listView1.Hide();
+            if (newbitmap != null)
+                newbitmap.Dispose();
+            SwitchImg(0);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (newbitmap != null)
+                newbitmap.Dispose();
+            base.OnFormClosed(e);
         }
     }
 }

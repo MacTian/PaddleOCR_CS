@@ -1,129 +1,219 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Windows.Forms;
 
 namespace CV_app
 {
     public partial class Main : Form
     {
-        private Database database = new Database();
+        private readonly Database database = new Database();
+        private bool changingCameraState;
+
         public Main()
         {
             InitializeComponent();
         }
 
-        private void btnClose_Click(object sender, EventArgs e)
+        protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (null != GlobalVar.camera)
+            ReleaseCamera();
+            lock (GlobalVar.QrCodeLock)
             {
-                try
+                IDisposable qrCode = GlobalVar.qRCode as IDisposable;
+                if (qrCode != null)
+                    qrCode.Dispose();
+                GlobalVar.qRCode = null;
+            }
+            lock (GlobalVar.OcrEngineLock)
+            {
+                IDisposable ocrEngine = GlobalVar.ocrEngin as IDisposable;
+                if (ocrEngine != null)
+                    ocrEngine.Dispose();
+                GlobalVar.ocrEngin = null;
+            }
+            lock (GlobalVar.TemplateLock)
+            {
+                if (GlobalVar.templateImg != null)
                 {
-                    GlobalVar.camera.releaseCam();
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine(ex.StackTrace);
+                    GlobalVar.templateImg.Dispose();
+                    GlobalVar.templateImg = null;
                 }
             }
-            GlobalVar.log.AppandText("关闭程序");
-            Environment.Exit(0);
+            Log("关闭程序");
+            base.OnFormClosing(e);
         }
 
+        private void btnClose_Click(object sender, EventArgs e)
+        {
+            Close();
+        }
 
         private void btnImageView_Click(object sender, EventArgs e)
         {
-            ImageView f = new ImageView();
-            f.ShowDialog();
-            GlobalVar.log.AppandText("打开图像记录");
+            using (var view = new ImageView())
+                view.ShowDialog(this);
+            Log("打开图像记录");
         }
 
         private void chkOutput_CheckedChanged(object sender, EventArgs e)
         {
-            if (chkOutput.Checked)
-            {
-                //outPut = "true";
-                database.setValue("output", "true");
-                chkOutput.BeginInvoke(new MethodInvoker(() => chkOutput.Text = "启用输出"));
-                chkOutput.BeginInvoke(new MethodInvoker(() => chkOutput.Image = Properties.Resources.enablealarm));
-                GlobalVar.log.AppandText("启用输出");
-            }
-            else
-            {
-                chkOutput.BeginInvoke(new MethodInvoker(() => chkOutput.Text = "禁用输出"));
-                chkOutput.BeginInvoke(new MethodInvoker(() => chkOutput.Image = Properties.Resources.disablealarm));
-                //outPut = "false";
-                database.setValue("output", "false");
+            string value = chkOutput.Checked ? "true" : "false";
+            database.setValue("output", value);
+            chkOutput.Text = chkOutput.Checked ? "启用输出" : "禁用输出";
+            chkOutput.Image = chkOutput.Checked
+                ? Properties.Resources.enablealarm
+                : Properties.Resources.disablealarm;
+
+            if (!chkOutput.Checked && GlobalVar.camera != null)
                 GlobalVar.camera.resultOutput(false);
-                GlobalVar.log.AppandText("禁用输出");
-            }
-            //opini.WriteIniData("Parameters", "Output", outPut, iniFilePath);
-            //readParas();
+            Log(chkOutput.Checked ? "启用输出" : "禁用输出");
         }
 
         private void chkConnectCam_CheckedChanged(object sender, EventArgs e)
         {
-            if (null == GlobalVar.camera)
+            if (changingCameraState)
+                return;
+
+            if (!chkConnectCam.Checked)
             {
-                GlobalVar.camera = new Camera();
+                SetCameraOffline();
+                ReleaseCamera();
+                return;
             }
 
-            if (chkConnectCam.Checked)
+            if (GlobalVar.camera == null)
+                GlobalVar.camera = new Camera();
+
+            if (GlobalVar.camera.initialCamera())
             {
-                if (GlobalVar.camera.initialCamera())
-                {
-                    chkConnectCam.BackColor = Color.Lime;
-                    chkConnectCam.BeginInvoke(new MethodInvoker(() => chkConnectCam.Image = Properties.Resources.online));
-                    chkConnectCam.BeginInvoke(new MethodInvoker(() => chkConnectCam.Text = "联机"));
-                    GlobalVar.log.AppandText("连接相机");
-                }
-                else
-                {
-                    chkConnectCam.BackColor = Color.Red;
-                    chkConnectCam.BeginInvoke(new MethodInvoker(() => chkConnectCam.Image = Properties.Resources.offline));
-                    chkConnectCam.BeginInvoke(new MethodInvoker(() => chkConnectCam.Text = "脱机"));
-                    GlobalVar.log.AppandText("断开相机");
-                }
+                chkConnectCam.BackColor = Color.Lime;
+                chkConnectCam.Image = Properties.Resources.online;
+                chkConnectCam.Text = "联机";
+                Log("连接相机");
+                return;
             }
-            else
-            {
-                chkConnectCam.BackColor = Color.Red;
-                chkConnectCam.BeginInvoke(new MethodInvoker(() => chkConnectCam.Image = Properties.Resources.offline));
-                chkConnectCam.BeginInvoke(new MethodInvoker(() => chkConnectCam.Text = "脱机"));
-                //releaseCam(1);
-                if (null != GlobalVar.camera)
-                {
-                    GlobalVar.camera.releaseCam();
-                }
-            }
+
+            ReleaseCamera();
+            SetCameraOffline();
         }
 
         private void btnSetting_Click(object sender, EventArgs e)
         {
-            GlobalVar.log.AppandText("打开设置页");
+            Log("打开设置页");
             GlobalVar.frmSetting = new Setting();
-            GlobalVar.frmSetting.ShowDialog();
+            try
+            {
+                GlobalVar.frmSetting.ShowDialog(this);
+            }
+            finally
+            {
+                GlobalVar.frmSetting = null;
+            }
         }
 
         private void btnClear_Click(object sender, EventArgs e)
         {
-            GlobalVar.camera.resultOutput(false);
-            GlobalVar.iCount = 0;
-            GlobalVar.iNG = 0;
-            GlobalVar.camera.arrOutvalue = new System.Collections.ArrayList();
-            GlobalVar.camera.updateData();
-            GlobalVar.log.AppandText("清除数据");
+            if (GlobalVar.camera != null)
+            {
+                GlobalVar.camera.ClearData();
+            }
+            else
+            {
+                GlobalVar.iCount = 0;
+                GlobalVar.iNG = 0;
+                lblTotal.Text = "0";
+                lblNG.Text = "0";
+            }
+
+            lblResultstr.Text = "";
+            Log("清除数据");
         }
 
         private void Main_Load(object sender, EventArgs e)
         {
-            string fPath = AppDomain.CurrentDomain.BaseDirectory+"\\log.txt";
-            GlobalVar.log = new Tool.Log(fPath);
-            GlobalVar.log.AppandText("运行程序");
-            GlobalVar.ZAppParam_CCDs = ZDatabase.Instance().GetParams<AppParam_CCD>("app_ccd");
-            Parameters parameters = new Parameters();
-            parameters.initialParameters();
-            GlobalVar.log.AppandText("初始化完成");
+            GlobalVar.log = new AppLogger(
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "log.txt"));
+            Log("运行程序");
+
+            try
+            {
+                GlobalVar.ZAppParam_CCDs =
+                    ZDatabase.Instance().GetParams<AppParam_CCD>("app_ccd");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    "加载参数失败：" + ex.Message,
+                    "初始化失败",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                Close();
+                return;
+            }
+
+            chkOutput.Checked = string.Equals(
+                database.getValue("output"),
+                "true",
+                StringComparison.OrdinalIgnoreCase);
+
+            var parameters = new Parameters();
+            string error;
+            if (!parameters.initialParameters(out error))
+            {
+                Log("初始化失败：" + error);
+                MessageBox.Show(
+                    this,
+                    error,
+                    "模型初始化失败",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            else
+            {
+                Log("初始化完成");
+            }
+        }
+
+        private void ReleaseCamera()
+        {
+            Camera camera = GlobalVar.camera;
+            GlobalVar.camera = null;
+            if (camera == null)
+                return;
+
+            try
+            {
+                camera.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Log("释放相机失败：" + ex.Message);
+            }
+        }
+
+        private void SetCameraOffline()
+        {
+            changingCameraState = true;
+            try
+            {
+                chkConnectCam.Checked = false;
+                chkConnectCam.BackColor = Color.Red;
+                chkConnectCam.Image = Properties.Resources.offline;
+                chkConnectCam.Text = "脱机";
+                Log("断开相机");
+            }
+            finally
+            {
+                changingCameraState = false;
+            }
+        }
+
+        private static void Log(string message)
+        {
+            if (GlobalVar.log != null)
+                GlobalVar.log.AppandText(message);
         }
     }
 }

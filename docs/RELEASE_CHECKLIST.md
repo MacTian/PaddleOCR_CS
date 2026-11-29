@@ -1,0 +1,41 @@
+# Release Checklist
+
+## Ownership And Licenses
+
+- [ ] Choose and commit the application `LICENSE`.
+- [ ] Confirm Emgu CV open-source or commercial deployment rights.
+- [ ] Record OcrLib, Galaxy SDK, ONNX Runtime, SQLite, and model licenses.
+- [ ] Ship `THIRD_PARTY_NOTICES.md` and required license files.
+- [ ] Confirm the installer may redistribute every native DLL.
+
+## Build
+
+- [ ] Build on a clean Windows machine with .NET Framework 4.7.2 Developer Pack.
+- [ ] Set `GX_SDK_DIR` and `OCR_LIB_DIR`; do not use developer absolute paths.
+- [ ] Run `dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj`.
+- [ ] Build `Release|x64` and inspect warnings.
+- [ ] Verify all NuGet runtime assets are copied for x64.
+
+## Models
+
+- [ ] Record SHA-256 for every model and dictionary file.
+- [ ] Validate OCR detection, recognition, and classification models together.
+- [ ] Validate QR model absence leaves `readqr=false`.
+- [ ] Validate camera ID, search ROI, OCR ROI, offsets, and match threshold.
+- [ ] Verify an empty expected laser content produces NG, not false OK.
+
+## Hardware
+
+- [ ] Run at least 8 hours of continuous acquisition without native memory growth.
+- [ ] Confirm frame dropping stays within the production requirement.
+- [ ] Disconnect and reconnect the camera repeatedly.
+- [ ] Confirm output signal pulses only for configured NG gaps.
+- [ ] Verify low-disk behavior stops image saving and logs the condition.
+
+## Data And Recovery
+
+- [ ] Start without `app.cfg` and verify automatic migration.
+- [ ] Modify a parameter containing an apostrophe and restart the application.
+- [ ] Confirm invalid ROI and low template score produce visible NG diagnostics.
+- [ ] Confirm image history opens from the configured `imagespath`.
+- [ ] Back up and restore an existing production database from a copied file.

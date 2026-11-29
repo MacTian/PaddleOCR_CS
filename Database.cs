@@ -6,29 +6,43 @@ namespace CV_app
     {
         public string getValue(string key)
         {
-            try
+            AppParam_CCD parameter;
+            if (!GlobalVar.ZAppParam_CCDs.TryGetValue(key, out parameter))
             {
-                return GlobalVar.ZAppParam_CCDs[key].value;
+                throw new InvalidOperationException(
+                    "缺少应用参数：" + key + "。请运行数据库迁移或检查 app.cfg。");
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine(key);
-                throw;
-            }
+
+            return parameter.value ?? "";
         }
 
         public bool setValue(string key, string val)
         {
-            try
+            AppParam_CCD parameter;
+            if (GlobalVar.ZAppParam_CCDs.TryGetValue(key, out parameter))
             {
-                GlobalVar.ZAppParam_CCDs[key].value = val;
+                parameter.value = val;
                 return true;
             }
-            catch (Exception ex)
+
+            int id = ZDatabase.Instance().EnsureParameter(key, val);
+            parameter = new AppParam_CCD
             {
-                Console.WriteLine(key);
-                throw;
-            }
+                id = id,
+                name = key,
+                ename = key,
+                setting = "",
+                note = "",
+                type = "",
+                tablename = "app_ccd",
+                PersistValue = delegate(string table, string parameterId, string value)
+                {
+                    ZDatabase.Instance().UpdateValueById(table, parameterId, value);
+                }
+            };
+            parameter.LoadValue(val ?? "");
+            GlobalVar.ZAppParam_CCDs[key] = parameter;
+            return true;
         }
     }
 }

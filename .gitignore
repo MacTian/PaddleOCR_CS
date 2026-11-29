@@ -32,6 +32,19 @@ bld/
 [Oo]ut/
 [Ll]og/
 [Ll]ogs/
+log.txt
+
+# Runtime state and operator data
+app.cfg
+Images/
+Models/*
+!Models/README.md
+
+# Private SDK/output files
+third_party/
+*.onnx
+*.caffemodel
+*.prototxt
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/

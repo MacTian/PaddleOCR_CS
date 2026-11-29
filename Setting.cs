@@ -20,7 +20,7 @@ namespace CV_app
         private bool m_bTriggerMode = false;
         private bool m_bTriggerSource = false;
         private bool m_bTriggerActive = false;
-        private bool m_bReverse = false;
+        private bool _loading;
         public Setting()
         {
             InitializeComponent();
@@ -46,6 +46,7 @@ namespace CV_app
 
         private void Setting_Load(object sender, EventArgs e)
         {
+            _loading = true;
             GlobalVar.log.AppandText("加载设置");
             //隐藏tbpRecipe
             tbpRecipe.Parent = null;
@@ -54,28 +55,42 @@ namespace CV_app
 
         private void Setting_Shown(object sender, EventArgs e)
         {
-            if (null != GlobalVar.camera)
+            try
             {
-                __InitEnumComBoxUI(m_cb_TriggerMode, "TriggerMode", GlobalVar.camera.m_objIGXFeatureControl, ref m_bTriggerMode);                      //触发模式初始化
-
-                __InitEnumComBoxUI(m_cb_TriggerSource, "TriggerSource", GlobalVar.camera.m_objIGXFeatureControl, ref m_bTriggerSource);                //触发源初始化
-
-                __InitEnumComBoxUI(m_cb_TriggerActivation, "TriggerActivation", GlobalVar.camera.m_objIGXFeatureControl, ref m_bTriggerActive);        //触发极性初始化
-
                 __InitImageProcrss();
-
-                __InitShutterUI();
-
-                __InitGainUI();
-
                 __InitOutput();
-                txtCaptureDelay.Enabled = true;
-                txtCaptureDelay.Text = database.getValue("capturedelay");
-                //GlobalVar.camera.m_objIGXFeatureControl.GetEnumFeature("LineSelector").SetValue("Line3");
-                //GlobalVar.camera.m_objIGXFeatureControl.GetEnumFeature("LineMode").SetValue("Output");
-                Console.WriteLine("camera初始化成功");
+                checkBox1.Checked = string.Equals(
+                    database.getValue("readqr"),
+                    "true",
+                    StringComparison.OrdinalIgnoreCase);
+
+                IGXFeatureControl featureControl = CameraFeatureControl;
+                if (featureControl != null)
+                {
+                    __InitEnumComBoxUI(m_cb_TriggerMode, "TriggerMode", featureControl, ref m_bTriggerMode);
+                    __InitEnumComBoxUI(m_cb_TriggerSource, "TriggerSource", featureControl, ref m_bTriggerSource);
+                    __InitEnumComBoxUI(m_cb_TriggerActivation, "TriggerActivation", featureControl, ref m_bTriggerActive);
+                    __InitShutterUI();
+                    __InitGainUI();
+                    txtCaptureDelay.Enabled = true;
+                    txtCaptureDelay.Text = database.getValue("capturedelay");
+                }
+                else
+                {
+                    txtCaptureDelay.Enabled = false;
+                    txtCaptureDelay.Text = database.getValue("capturedelay");
+                }
             }
-            GlobalVar.log.AppandText("加载设置完成");
+            catch (Exception ex)
+            {
+                GlobalVar.log.AppandText("加载相机设置失败：" + ex.Message);
+                MessageBox.Show("加载相机设置失败：" + ex.Message);
+            }
+            finally
+            {
+                _loading = false;
+                GlobalVar.log.AppandText("加载设置完成");
+            }
         }
 
         private void m_cb_TriggerMode_SelectedIndexChanged(object sender, EventArgs e)
@@ -83,15 +98,14 @@ namespace CV_app
             try
             {
                 string strValue = m_cb_TriggerMode.Text;
-                __SetEnumValue("TriggerMode", strValue, GlobalVar.camera.m_objIGXFeatureControl);
+                __SetEnumValue("TriggerMode", strValue, CameraFeatureControl);
 
                 // 更新界面UI
                 //__UpdateUI();
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                //MessageBox.Show(ex.Message);
+                GlobalVar.log.AppandText("设置触发模式失败：" + ex.Message);
             }
         }
 
@@ -100,15 +114,14 @@ namespace CV_app
             try
             {
                 string strValue = m_cb_TriggerSource.Text;
-                __SetEnumValue("TriggerSource", strValue, GlobalVar.camera.m_objIGXFeatureControl);
+                __SetEnumValue("TriggerSource", strValue, CameraFeatureControl);
 
                 // 更新界面UI
                 //__UpdateUI();
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                //MessageBox.Show(ex.Message);
+                GlobalVar.log.AppandText("设置触发源失败：" + ex.Message);
             }
         }
 
@@ -117,9 +130,10 @@ namespace CV_app
             try
             {
                 //发送软触发命令
-                if (null != GlobalVar.camera.m_objIGXFeatureControl)
+                IGXFeatureControl featureControl = CameraFeatureControl;
+                if (featureControl != null)
                 {
-                    GlobalVar.camera.m_objIGXFeatureControl.GetCommandFeature("TriggerSoftware").Execute();
+                    featureControl.GetCommandFeature("TriggerSoftware").Execute();
                 }
 
                 // 更新界面UI
@@ -127,8 +141,7 @@ namespace CV_app
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                //MessageBox.Show(ex.Message);
+                GlobalVar.log.AppandText("软触发失败：" + ex.Message);
             }
         }
 
@@ -137,15 +150,14 @@ namespace CV_app
             try
             {
                 string strValue = m_cb_TriggerActivation.Text;
-                __SetEnumValue("TriggerActivation", strValue, GlobalVar.camera.m_objIGXFeatureControl);
+                __SetEnumValue("TriggerActivation", strValue, CameraFeatureControl);
 
                 // 更新界面UI
                 //__UpdateUI();
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                //MessageBox.Show(ex.Message);
+                GlobalVar.log.AppandText("设置触发极性失败：" + ex.Message);
             }
         }
 
@@ -160,29 +172,45 @@ namespace CV_app
 
         private void cmbReversX_SelectedIndexChanged(object sender, EventArgs e)
         {
-            bool bValue = bool.Parse(cmbReverseX.Text);
-            GlobalVar.camera.m_objIGXFeatureControl.GetBoolFeature("ReverseX").SetValue(bValue);
+            IGXFeatureControl featureControl = CameraFeatureControl;
+            if (featureControl == null)
+                return;
+            bool bValue;
+            if (!bool.TryParse(cmbReverseX.Text, out bValue))
+                return;
+            featureControl.GetBoolFeature("ReverseX").SetValue(bValue);
         }
 
         private void cmbReverseY_SelectedIndexChanged(object sender, EventArgs e)
         {
-            bool bValue = bool.Parse(cmbReverseY.Text);
-            GlobalVar.camera.m_objIGXFeatureControl.GetBoolFeature("ReverseY").SetValue(bValue);
+            IGXFeatureControl featureControl = CameraFeatureControl;
+            if (featureControl == null)
+                return;
+            bool bValue;
+            if (!bool.TryParse(cmbReverseY.Text, out bValue))
+                return;
+            featureControl.GetBoolFeature("ReverseY").SetValue(bValue);
         }
 
         private void btnSave_Click(object sender, EventArgs e)
         {
             try
             {
-                GlobalVar.camera.m_objIGXFeatureControl.GetEnumFeature("UserSetSelector").SetValue("UserSet0");
-                GlobalVar.camera.m_objIGXFeatureControl.GetCommandFeature("UserSetSave").Execute();
-                GlobalVar.camera.m_objIGXFeatureControl.GetEnumFeature("UserSetDefault").SetValue("UserSet0");
+                IGXFeatureControl featureControl = CameraFeatureControl;
+                if (featureControl == null)
+                {
+                    MessageBox.Show("请先连接相机。");
+                    return;
+                }
+                featureControl.GetEnumFeature("UserSetSelector").SetValue("UserSet0");
+                featureControl.GetCommandFeature("UserSetSave").Execute();
+                featureControl.GetEnumFeature("UserSetDefault").SetValue("UserSet0");
                 //GlobalVar.camera.m_objIGXFeatureControl.GetCommandFeature("UserSetLoad").Execute();
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                throw;
+                GlobalVar.log.AppandText("保存相机参数失败：" + ex.Message);
+                MessageBox.Show("保存相机参数失败：" + ex.Message);
             }
         }
 
@@ -190,8 +218,27 @@ namespace CV_app
         {
             try
             {
+                if (GlobalVar.camera == null)
+                {
+                    MessageBox.Show("请先连接相机。");
+                    return;
+                }
+
+                using (Mat src = GlobalVar.camera.GetCurrentFrame())
+                {
+                    if (src == null || src.IsEmpty)
+                    {
+                        MessageBox.Show("当前没有可用图像。");
+                        return;
+                    }
+
                 string laserox, laseroy, laseroa, laserob;
                 string[] info = database.getValue("mark_data").Split('$');
+                if (info.Length < 5)
+                {
+                    MessageBox.Show("标刻数据格式不完整。");
+                    return;
+                }
                 laserox = info[1];
                 laseroy = info[2];
                 laseroa = info[3];
@@ -200,8 +247,6 @@ namespace CV_app
                 database.setValue("laseroy", laseroy);
                 database.setValue("laseroa", laseroa);
                 database.setValue("laserob", laserob);
-                //Mat src = CvInvoke.Imread(stfFileName);
-                Mat src = GlobalVar.camera.matImage;
                 CvInvoke.CvtColor(src, src, ColorConversion.Bgr2Gray);
                 CircleF[] circles = CvInvoke.HoughCircles(src, HoughModes.Gradient, 2, 50);
                 CvInvoke.CvtColor(src, src, ColorConversion.Gray2Bgr);
@@ -233,26 +278,31 @@ namespace CV_app
                 CvInvoke.PutText(src, "Calib Success!", txtLocation, FontFace.HersheySimplex, 1, txtColor, 2);
                 pictureBox1.Image = src.ToBitmap();
                 GlobalVar.log.AppandText("校准成功");
+                }
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                throw;
+                GlobalVar.log.AppandText("校准失败：" + ex.Message);
+                MessageBox.Show("校准失败：" + ex.Message);
             }
         }
 
         private void chkOutput_CheckedChanged(object sender, EventArgs e)
         {
+            Camera camera = GlobalVar.camera;
             if (chkOutput.Checked)
             {
-                GlobalVar.camera.outPut = "true";
+                if (camera != null)
+                    camera.outPut = "true";
                 database.setValue("output", "true");
             }
             else
             {
-                GlobalVar.camera.outPut = "false";
+                if (camera != null)
+                    camera.outPut = "false";
                 database.setValue("output", "false");
-                GlobalVar.camera.resultOutput(false);
+                if (camera != null)
+                    camera.resultOutput(false);
             }
         }
 
@@ -277,10 +327,11 @@ namespace CV_app
                 }
 
                 //获取当前相机的曝光值、最小值、最大值和单位
-                if (null != GlobalVar.camera.m_objIGXFeatureControl)
+                IGXFeatureControl featureControl = CameraFeatureControl;
+                if (featureControl != null)
                 {
-                    dMin = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("ExposureTime").GetMin();
-                    dMax = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("ExposureTime").GetMax();
+                    dMin = featureControl.GetFloatFeature("ExposureTime").GetMin();
+                    dMax = featureControl.GetFloatFeature("ExposureTime").GetMax();
                     //判断输入值是否在曝光时间的范围内
                     //若大于最大值则将曝光值设为最大值
                     if (dShutterValue > dMax)
@@ -294,13 +345,12 @@ namespace CV_app
                     }
 
                     m_txt_Shutter.Text = dShutterValue.ToString("F2");
-                    GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("ExposureTime").SetValue(dShutterValue);
+                    featureControl.GetFloatFeature("ExposureTime").SetValue(dShutterValue);
                 }
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                // MessageBox.Show(ex.Message);
+                GlobalVar.log.AppandText("设置曝光时间失败：" + ex.Message);
             }
         }
 
@@ -323,10 +373,11 @@ namespace CV_app
                 }
 
                 //当前相机的增益值、最小值、最大值
-                if (null != GlobalVar.camera.m_objIGXFeatureControl)
+                IGXFeatureControl featureControl = CameraFeatureControl;
+                if (featureControl != null)
                 {
-                    dMin = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("Gain").GetMin();
-                    dMax = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("Gain").GetMax();
+                    dMin = featureControl.GetFloatFeature("Gain").GetMin();
+                    dMax = featureControl.GetFloatFeature("Gain").GetMax();
 
                     //判断输入值是否在增益值的范围内
                     //若输入的值大于最大值则将增益值设置成最大值
@@ -342,13 +393,12 @@ namespace CV_app
                     }
 
                     m_txt_Gain.Text = dGain.ToString("F2");
-                    GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("Gain").SetValue(dGain);
+                    featureControl.GetFloatFeature("Gain").SetValue(dGain);
                 }
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                //MessageBox.Show(ex.Message);
+                GlobalVar.log.AppandText("设置增益失败：" + ex.Message);
             }
         }
 
@@ -399,21 +449,37 @@ namespace CV_app
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
-                throw;
+                GlobalVar.log.AppandText("保存预览参数失败：" + ex.Message);
+                MessageBox.Show("保存预览参数失败：" + ex.Message);
+                return;
             }
             try
             {
                 ImageProcess imageProcess = new ImageProcess();
                 Bitmap bitmap = (Bitmap)pictureBox1.Image;
-                Image<Bgr, Byte> image = bitmap.ToImage<Bgr, Byte>();
-                Mat matImage = image.Mat;
-                imageProcess.process(matImage);
-                CvInvoke.Imshow("Preview", matImage);
+                if (bitmap == null)
+                {
+                    MessageBox.Show("当前没有可预览图像。");
+                    return;
+                }
+
+                using (Image<Bgr, Byte> image = bitmap.ToImage<Bgr, Byte>())
+                using (Mat matImage = image.Mat.Clone())
+                {
+                    string error;
+                    if (!imageProcess.TryProcess(matImage, out error))
+                    {
+                        MessageBox.Show(error);
+                        return;
+                    }
+                    CvInvoke.Imshow("Preview", matImage);
+                    CvInvoke.WaitKey(1);
+                }
             }
             catch (Exception ex)
             {
-                //GlobalVar.cLSICCD.OnCCDException(ex);
+                GlobalVar.log.AppandText("图像预览失败：" + ex.Message);
+                MessageBox.Show("图像预览失败：" + ex.Message);
             }
         }
 
@@ -470,12 +536,13 @@ namespace CV_app
             string strText = "";                        //显示内容
 
             //获取当前相机的曝光值、最小值、最大值和单位
-            if (null != GlobalVar.camera.m_objIGXFeatureControl)
+            IGXFeatureControl featureControl = CameraFeatureControl;
+            if (featureControl != null)
             {
-                dCurShuter = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("ExposureTime").GetValue();
-                dMin = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("ExposureTime").GetMin();
-                dMax = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("ExposureTime").GetMax();
-                strUnit = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("ExposureTime").GetUnit();
+                dCurShuter = featureControl.GetFloatFeature("ExposureTime").GetValue();
+                dMin = featureControl.GetFloatFeature("ExposureTime").GetMin();
+                dMax = featureControl.GetFloatFeature("ExposureTime").GetMax();
+                strUnit = featureControl.GetFloatFeature("ExposureTime").GetUnit();
             }
 
             //刷新曝光范围及单位到界面上
@@ -495,12 +562,13 @@ namespace CV_app
             string strText = "";            //显示内容
 
             //获取当前相机的增益值、最小值、最大值和单位
-            if (null != GlobalVar.camera.m_objIGXFeatureControl)
+            IGXFeatureControl featureControl = CameraFeatureControl;
+            if (featureControl != null)
             {
-                dCurGain = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("Gain").GetValue();
-                dMin = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("Gain").GetMin();
-                dMax = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("Gain").GetMax();
-                strUnit = GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("Gain").GetUnit();
+                dCurGain = featureControl.GetFloatFeature("Gain").GetValue();
+                dMin = featureControl.GetFloatFeature("Gain").GetMin();
+                dMax = featureControl.GetFloatFeature("Gain").GetMax();
+                strUnit = featureControl.GetFloatFeature("Gain").GetUnit();
             }
 
             //更新增益值范围到界面
@@ -514,7 +582,7 @@ namespace CV_app
 
         private void __InitOutput()
         {
-            chkOutput.BeginInvoke(new MethodInvoker(() => chkOutput.Checked = Convert.ToBoolean(database.getValue("output"))));
+            chkOutput.Checked = Convert.ToBoolean(database.getValue("output"));
         }
 
         private void __InitImageProcrss()
@@ -541,8 +609,27 @@ namespace CV_app
 
         private void btnSaveModel_Click(object sender, EventArgs e)
         {
-            string fName = AppDomain.CurrentDomain.BaseDirectory + "\\Models\\Model1.bmp";   // 获取文件名
-            CvInvoke.Imwrite(fName, GlobalVar.camera.matImage);
+            if (GlobalVar.camera == null)
+            {
+                MessageBox.Show("请先连接相机。");
+                return;
+            }
+
+            string fName = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "Models",
+                "Model1.bmp");
+            using (Mat frame = GlobalVar.camera.GetCurrentFrame())
+            {
+                if (frame == null || frame.IsEmpty)
+                {
+                    MessageBox.Show("当前没有可用图像。");
+                    return;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(fName));
+                CvInvoke.Imwrite(fName, frame);
+            }
             //saveFileDialog1.InitialDirectory = Directory.GetCurrentDirectory().ToString() + "\\Models";  // 获取文件路径
             ////MessageBox.Show(saveFileDialog1.InitialDirectory);
             //saveFileDialog1.Filter = "*.bmp|bmp file";   // 设置文件类型
@@ -558,9 +645,19 @@ namespace CV_app
 
         private void btnSelectModel_Click(object sender, EventArgs e)
         {
-            string ImageModel = AppDomain.CurrentDomain.BaseDirectory + "\\Models\\Model1.bmp";
-            Image m = Image.FromFile(ImageModel);
-            pictureBox1.Image = m;
+            string imageModel = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "Models",
+                "Model1.bmp");
+            if (!File.Exists(imageModel))
+            {
+                MessageBox.Show("模型图片不存在：" + imageModel);
+                return;
+            }
+
+            if (pictureBox1.Image != null)
+                pictureBox1.Image.Dispose();
+            pictureBox1.Image = Image.FromFile(imageModel);
             //if (openFileDialog1.ShowDialog() == DialogResult.OK)
             //{
             //    string ImageModel = openFileDialog1.FileName;
@@ -642,25 +739,33 @@ namespace CV_app
                 m_bDraw = false;
                 if (MessageBox.Show("确认", "Tips", MessageBoxButtons.OKCancel) == DialogResult.OK)
                 {
-                    if (m_pattern)
+                    try
                     {
-                        m_pattern = false;
-                        m_enable = false;
-                        savePattern();
-                    }
+                        if (m_pattern)
+                        {
+                            m_pattern = false;
+                            m_enable = false;
+                            savePattern();
+                        }
 
-                    if (m_searchregion)
-                    {
-                        m_searchregion = false;
-                        m_enable = false;
-                        saveSearchRegion();
-                    }
+                        if (m_searchregion)
+                        {
+                            m_searchregion = false;
+                            m_enable = false;
+                            saveSearchRegion();
+                        }
 
-                    if (m_ocrregion)
+                        if (m_ocrregion)
+                        {
+                            m_ocrregion = false;
+                            m_enable = false;
+                            saveOCRRegion();
+                        }
+                    }
+                    catch (Exception ex)
                     {
-                        m_ocrregion = false;
-                        m_enable = false;
-                        saveOCRRegion();
+                        GlobalVar.log.AppandText("保存区域失败：" + ex.Message);
+                        MessageBox.Show("保存区域失败：" + ex.Message);
                     }
                 }
             }
@@ -668,23 +773,27 @@ namespace CV_app
 
         private void Setting_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (null != GlobalVar.camera)
+            IGXFeatureControl featureControl = CameraFeatureControl;
+            if (featureControl != null)
             {
                 try
                 {
-                    GlobalVar.camera.m_objIGXFeatureControl.GetEnumFeature("UserSetSelector").SetValue("UserSet0");
-                    GlobalVar.camera.m_objIGXFeatureControl.GetCommandFeature("UserSetSave").Execute();
-                    GlobalVar.camera.m_objIGXFeatureControl.GetEnumFeature("UserSetDefault").SetValue("UserSet0");
+                    featureControl.GetEnumFeature("UserSetSelector").SetValue("UserSet0");
+                    featureControl.GetCommandFeature("UserSetSave").Execute();
+                    featureControl.GetEnumFeature("UserSetDefault").SetValue("UserSet0");
                 }
                 catch (Exception ex)
                 {
-                    throw;
+                    GlobalVar.log.AppandText("关闭设置时保存相机参数失败：" + ex.Message);
                 }
             }
 
             GlobalVar.frmSetting = null;
             Parameters parameters = new Parameters();
-            parameters.initialParameters();
+            string error;
+            parameters.initialParameters(out error);
+            if (!string.IsNullOrEmpty(error))
+                GlobalVar.log.AppandText("重新加载参数失败：" + error);
             GlobalVar.log.AppandText("关闭设置");
         }
 
@@ -725,19 +834,37 @@ namespace CV_app
 
         private void txtCaptureDelay_TextChanged(object sender, EventArgs e)
         {
-            if (txtCaptureDelay.Text != null)
+            if (_loading)
+                return;
+
+            int delay;
+            if (!int.TryParse(txtCaptureDelay.Text, out delay) || delay < 0)
+                return;
+
+            database.setValue("capturedelay", delay.ToString());
+            IGXFeatureControl featureControl = CameraFeatureControl;
+            if (featureControl != null)
             {
-                database.setValue("capturedelay", txtCaptureDelay.Text);
-                GlobalVar.camera.m_objIGXFeatureControl.GetFloatFeature("TriggerDelay").SetValue(Convert.ToInt32(txtCaptureDelay.Text) * 1000);
+                try
+                {
+                    featureControl.GetFloatFeature("TriggerDelay")
+                        .SetValue(delay * 1000);
+                }
+                catch (Exception ex)
+                {
+                    GlobalVar.log.AppandText("设置拍照延时失败：" + ex.Message);
+                }
             }
             GlobalVar.log.AppandText("修改拍照延时");
         }
 
         private void checkBox1_CheckedChanged(object sender, EventArgs e)
         {
-            if(checkBox1.Checked)
+            if (_loading)
+                return;
+
+            if (checkBox1.Checked)
             {
-                database.setValue("readqr", "true");
                 string detProto = database.getValue("detproto");
                 string detModel = database.getValue("detmodel");
                 string supRsProto = database.getValue("suprsproto");
@@ -764,15 +891,49 @@ namespace CV_app
                 }
                 if (isDetProtoExists && isDetModelExists && isSRProtoExists && isSRModelExists)
                 {
-                   GlobalVar.qRCode = new WeChatQRCode(detProto, detModel, supRsProto, supRsModel);
+                    try
+                    {
+                        var qrCode = new WeChatQRCode(
+                            detProto,
+                            detModel,
+                            supRsProto,
+                            supRsModel);
+                        WeChatQRCode oldQrCode;
+                        lock (GlobalVar.QrCodeLock)
+                        {
+                            oldQrCode = GlobalVar.qRCode;
+                            GlobalVar.qRCode = qrCode;
+                        }
+                        IDisposable disposableQrCode = oldQrCode as IDisposable;
+                        if (disposableQrCode != null)
+                            disposableQrCode.Dispose();
+                        database.setValue("readqr", "true");
+                    }
+                    catch (Exception ex)
+                    {
+                        ClearQrCode();
+                        database.setValue("readqr", "false");
+                        _loading = true;
+                        checkBox1.Checked = false;
+                        _loading = false;
+                        MessageBox.Show("二维码初始化失败：" + ex.Message);
+                    }
                 }
                 else
                 {
+                    ClearQrCode();
+                    database.setValue("readqr", "false");
+                    _loading = true;
+                    checkBox1.Checked = false;
+                    _loading = false;
                     MessageBox.Show("初始化失败，请确认解码模型文件夹和文件后，重新初始化！");
                 }
             }
             else
+            {
                 database.setValue("readqr", "false");
+                ClearQrCode();
+            }
         }
 
         private void tabControl1_SelectedIndexChanged(object sender, EventArgs e)
@@ -834,11 +995,23 @@ namespace CV_app
             ConvertCoordinates(pictureBox1, out pw, out ph, m_draw_rect.Width, m_draw_rect.Height);
             Rectangle roi = new Rectangle(px, py, pw, ph);
             Bitmap img = (Bitmap)pictureBox1.Image;
-            Image<Bgr, Byte> image = img.ToImage<Bgr, byte>();
-            Mat pattern = new Mat(image.Mat, roi);
-            string fName = AppDomain.CurrentDomain.BaseDirectory + "\\Models\\Pattern1.bmp";   // 获取文件名
-            CvInvoke.Imwrite(fName, pattern);
-            GlobalVar.log.AppandText("保存特征:"+fName);
+            if (img == null || roi.Width <= 0 || roi.Height <= 0)
+            {
+                MessageBox.Show("特征区域无效。");
+                return;
+            }
+
+            using (Image<Bgr, Byte> image = img.ToImage<Bgr, byte>())
+            using (Mat pattern = new Mat(image.Mat, roi))
+            {
+                string fName = Path.Combine(
+                    AppDomain.CurrentDomain.BaseDirectory,
+                    "Models",
+                    "Pattern1.bmp");
+                Directory.CreateDirectory(Path.GetDirectoryName(fName));
+                CvInvoke.Imwrite(fName, pattern);
+                GlobalVar.log.AppandText("保存特征:" + fName);
+            }
             //saveFileDialog1.InitialDirectory = Directory.GetCurrentDirectory().ToString() + "\\Patterns";  // 获取文件路径                                                                                           //MessageBox.Show(saveFileDialog1.InitialDirectory);
             //saveFileDialog1.Filter = "*.bmp|bmp file";   // 设置文件类型
             //saveFileDialog1.DefaultExt = ".bmp";   // 默认文件的拓展名
@@ -881,6 +1054,8 @@ namespace CV_app
         {
             int pic_hgt = pic.ClientSize.Height;
             int pic_wid = pic.ClientSize.Width;
+            if (pic.Image == null || pic_wid <= 0 || pic_hgt <= 0)
+                throw new InvalidOperationException("图片或显示区域无效。");
             int img_hgt = pic.Image.Height;
             int img_wid = pic.Image.Width;
 
@@ -894,6 +1069,30 @@ namespace CV_app
                     Y0 = (int)(img_hgt * y / (float)pic_hgt);
                     break;
             }
+        }
+
+        private IGXFeatureControl CameraFeatureControl
+        {
+            get
+            {
+                return GlobalVar.camera == null
+                    ? null
+                    : GlobalVar.camera.m_objIGXFeatureControl;
+            }
+        }
+
+        private static void ClearQrCode()
+        {
+            WeChatQRCode oldQrCode;
+            lock (GlobalVar.QrCodeLock)
+            {
+                oldQrCode = GlobalVar.qRCode;
+                GlobalVar.qRCode = null;
+            }
+
+            IDisposable disposableQrCode = oldQrCode as IDisposable;
+            if (disposableQrCode != null)
+                disposableQrCode.Dispose();
         }
     }
 }

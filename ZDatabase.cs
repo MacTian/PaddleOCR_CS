@@ -1,27 +1,33 @@
-//using Microsoft.Data.Sqlite;
+using CV_app.Core;
+using Microsoft.Data.Sqlite;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Data.SQLite;
+using System.IO;
 
 namespace CV_app
 {
-    public class ZDatabase
+    public class ZDatabase : IDisposable
     {
         private static ZDatabase zDatabase;
         private static readonly object locker = new object();
+        private readonly object sync = new object();
+        private readonly SqliteConnection connection;
+
         private ZDatabase()
+            : this(Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "app.cfg"))
         {
-            m_dbConnection = new SQLiteConnection("Data Source = app.cfg");
-            m_dbConnection.Open();
         }
 
-        /// <summary>
-        /// 获取数据库操作类的实例
-        /// </summary>
-        /// <returns></returns>
+        internal ZDatabase(string databasePath)
+        {
+            connection = new SqliteConnection("Data Source=" + databasePath);
+            connection.Open();
+            EnsureSchema();
+        }
+
         public static ZDatabase Instance()
         {
             if (zDatabase == null)
@@ -29,136 +35,277 @@ namespace CV_app
                 lock (locker)
                 {
                     if (zDatabase == null)
-                    {
                         zDatabase = new ZDatabase();
-                    }
                 }
             }
+
             return zDatabase;
         }
 
-        /// <summary>
-        ///  数据库连接
-        /// </summary>
-        public SQLiteConnection m_dbConnection;
-
-
-        /// <summary>
-        /// 获取sql语句的执行结果
-        /// </summary>
-        public SQLiteDataReader GetReaderBySql(string sql)
+        public void Dispose()
         {
-            SQLiteCommand cmd = new SQLiteCommand();
-            cmd.Connection = m_dbConnection;
-            cmd.CommandText = sql;
-            SQLiteDataReader reader = cmd.ExecuteReader();
-            return reader;
+            connection.Dispose();
         }
 
-        public Dictionary<string, T> GetParams<T>(string tableName) where T : ParamBase,new()
+        public ConcurrentDictionary<string, T> GetParams<T>(string tableName)
+            where T : ParamBase, new()
         {
-            string sql = "SELECT id,name,ename,value,setting,note,type FROM " + tableName;
-            SQLiteDataReader reader = GetReaderBySql(sql);
-            Dictionary<string, T> Param_temps = new Dictionary<string, T>();
-            while (reader.Read())
+            EnsureValidIdentifier(tableName);
+            var parameters = new ConcurrentDictionary<string, T>(
+                StringComparer.OrdinalIgnoreCase);
+
+            lock (sync)
             {
-                T Param_temp = new T();
-                Param_temp.id = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
-                Param_temp.name = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                Param_temp.ename = reader.IsDBNull(2) ? "" : reader.GetString(2);
-                Param_temp.value = reader.IsDBNull(3) ? "" : reader.GetString(3);
-                Param_temp.setting = reader.IsDBNull(4) ? "" : reader.GetString(4);
-                Param_temp.note = reader.IsDBNull(5) ? "" : reader.GetString(5);
-                Param_temp.type = reader.IsDBNull(6) ? "" : reader.GetString(6);
-                Param_temp.tablename = tableName;
-                Param_temps.Add(Param_temp.ename, Param_temp);
-                if (Param_temp.ename=="test")
+                using (SqliteCommand command = connection.CreateCommand())
                 {
-                    Param_temp.ValueChanged += log_level_changed;
+                    command.CommandText =
+                        "SELECT id,name,ename,value,setting,note,type FROM "
+                        + SqlIdentifier.Quote(tableName);
+
+                    using (SqliteDataReader reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            var parameter = new T
+                            {
+                                id = reader.IsDBNull(0) ? 0 : reader.GetInt32(0),
+                                name = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                                ename = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                                setting = reader.IsDBNull(4) ? "" : reader.GetString(4),
+                                note = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                                type = reader.IsDBNull(6) ? "" : reader.GetString(6),
+                                tablename = tableName,
+                                PersistValue = delegate(string table, string id, string value)
+                                {
+                                    UpdateValueById(table, id, value);
+                                }
+                            };
+
+                            parameter.LoadValue(
+                                reader.IsDBNull(3) ? "" : reader.GetString(3));
+                            parameters[parameter.ename] = parameter;
+
+                            if (parameter.ename == "test")
+                                parameter.ValueChanged += log_level_changed;
+                        }
+                    }
                 }
             }
-            return Param_temps;
+
+            return parameters;
         }
+
         public void log_level_changed(object sender, EventArgs e)
         {
-            Console.WriteLine("变更更");
+            Console.WriteLine("参数已变更");
         }
 
         public List<string> GetAllProductNames()
         {
-            string sql = "SELECT name FROM sqlite_master WHERE type = 'table' and name LIKE 'pro_%';";
-            SQLiteDataReader reader = GetReaderBySql(sql);
-            List<string> ProductNames = new List<string>();
-            while (reader.Read())
+            var productNames = new List<string>();
+
+            lock (sync)
             {
-                ProductNames.Add(reader.GetString(0).Substring(4, reader.GetString(0).Length-4));
+                using (SqliteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        "SELECT name FROM sqlite_master "
+                        + "WHERE type = 'table' AND name LIKE 'pro_%';";
+
+                    using (SqliteDataReader reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            string tableName = reader.GetString(0);
+                            productNames.Add(tableName.Substring(4));
+                        }
+                    }
+                }
             }
-            return ProductNames;
+
+            return productNames;
         }
 
-        // 创建产品参数
-        public string CreateProductParamTable(string name,string form_name="")
+        public string CreateProductParamTable(
+            string name,
+            string form_name = "")
         {
-            // 如果表不存在创建表
-            SQLiteCommand cmd = new SQLiteCommand();
-            cmd.Connection = m_dbConnection;
-            if (form_name == "")
-            {
-                cmd.CommandText = "CREATE TABLE  pro_" + name + "  AS SELECT * FROM pro_default;";
+            EnsureValidIdentifier(name);
+            string source = string.IsNullOrWhiteSpace(form_name)
+                ? "pro_default"
+                : "pro_" + form_name;
+            EnsureValidIdentifier(source);
 
-            }
-            else
+            lock (sync)
             {
-                cmd.CommandText = "CREATE TABLE  pro_" + name + "  AS SELECT * FROM pro_"+ form_name + ";";
+                using (SqliteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        "CREATE TABLE " + SqlIdentifier.Quote("pro_" + name)
+                        + " AS SELECT * FROM " + SqlIdentifier.Quote(source) + ";";
+                    command.ExecuteNonQuery();
+                }
             }
 
-            try
-            {
-                cmd.ExecuteNonQuery();
-                //ZGlobalVar.ProductNameSelected = name;
-                return name;
-            }
-            catch (Exception)
-            {
-                return "";
-            }
+            return name;
         }
-        // 删除产品参数
+
+        public bool DeleteProductParamTable(string name)
+        {
+            if (name == "default")
+                return false;
+
+            EnsureValidIdentifier(name);
+            lock (sync)
+            {
+                using (SqliteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        "DROP TABLE " + SqlIdentifier.Quote("pro_" + name) + ";";
+                    command.ExecuteNonQuery();
+                }
+            }
+
+            return true;
+        }
+
         public bool DelectProductParamTable(string name)
         {
-            if (name=="default")
+            return DeleteProductParamTable(name);
+        }
+
+        public bool UpdateValueById(string tablename, string id, string value)
+        {
+            EnsureValidIdentifier(tablename);
+            int parameterId;
+            if (!int.TryParse(id, out parameterId))
+                throw new ArgumentException("参数 ID 不合法。", "id");
+
+            lock (sync)
             {
-                return false;
+                try
+                {
+                    using (SqliteCommand command = connection.CreateCommand())
+                    {
+                        command.CommandText =
+                            "UPDATE " + SqlIdentifier.Quote(tablename)
+                            + " SET value = @value WHERE id = @id;";
+                        command.Parameters.AddWithValue("@value", value ?? "");
+                        command.Parameters.AddWithValue("@id", parameterId);
+
+                        if (command.ExecuteNonQuery() == 0)
+                        {
+                            throw new InvalidOperationException(
+                                "没有找到要保存的参数，ID=" + parameterId);
+                        }
+                    }
+                }
+                catch (SqliteException ex)
+                {
+                    throw new InvalidOperationException("保存参数失败。", ex);
+                }
             }
-            SQLiteCommand cmd = new SQLiteCommand();
-            cmd.Connection = m_dbConnection;
-            cmd.CommandText = "DROP TABLE  pro_" + name + ";";
-            try
+
+            return true;
+        }
+
+        public int EnsureParameter(
+            string key,
+            string value,
+            string type = "",
+            string note = "")
+        {
+            EnsureValidIdentifier(key);
+
+            lock (sync)
             {
-                cmd.ExecuteNonQuery();
-                return true;
-            }
-            catch (Exception)
-            {
-                return false;
+                using (SqliteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        "INSERT INTO app_ccd(name,ename,value,setting,note,type) "
+                        + "SELECT @name,@ename,@value,'',@note,@type "
+                        + "WHERE NOT EXISTS "
+                        + "(SELECT 1 FROM app_ccd WHERE ename=@ename);";
+                    command.Parameters.AddWithValue("@name", key);
+                    command.Parameters.AddWithValue("@ename", key);
+                    command.Parameters.AddWithValue("@value", value ?? "");
+                    command.Parameters.AddWithValue("@note", note ?? "");
+                    command.Parameters.AddWithValue("@type", type ?? "");
+                    command.ExecuteNonQuery();
+                }
+
+                using (SqliteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        "SELECT id FROM app_ccd WHERE ename=@ename LIMIT 1;";
+                    command.Parameters.AddWithValue("@ename", key);
+                    object result = command.ExecuteScalar();
+                    if (result == null || result == DBNull.Value)
+                        throw new InvalidOperationException("参数创建失败：" + key);
+                    return Convert.ToInt32(result);
+                }
             }
         }
 
-        public bool UpdateValueById(string tablename,string id,string value)
+        private void EnsureSchema()
         {
-            // 如果表不存在创建表
-            SQLiteCommand cmd = new SQLiteCommand();
-            cmd.Connection = m_dbConnection;
-            cmd.CommandText = "UPDATE   " + tablename + " SET value='"+value+"' WHERE id="+id;
-            try
+            lock (sync)
             {
-                cmd.ExecuteNonQuery();
-                return true;
+                using (SqliteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        "CREATE TABLE IF NOT EXISTS app_ccd ("
+                        + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                        + "name TEXT NOT NULL,"
+                        + "ename TEXT NOT NULL,"
+                        + "value TEXT NOT NULL,"
+                        + "setting TEXT,"
+                        + "note TEXT,"
+                        + "type TEXT);";
+                    command.ExecuteNonQuery();
+                }
             }
-            catch (Exception)
+
+            foreach (KeyValuePair<string, string> item in
+                AppParameterDefaults.CreateDictionary())
             {
-                return false;
+                EnsureParameter(
+                    item.Key,
+                    item.Value,
+                    GetParameterType(item.Key));
             }
+        }
+
+        private static string GetParameterType(string key)
+        {
+            if (key == "engserver"
+                || key == "output"
+                || key == "imageprocess"
+                || key == "readqr"
+                || key == "binary"
+                || key == "binaryinverse")
+            {
+                return "bool";
+            }
+
+            if (key == "imagespath")
+                return "path";
+            if (key == "imagesave")
+                return "list";
+            if (key.EndsWith("path", StringComparison.OrdinalIgnoreCase)
+                || key.EndsWith("proto", StringComparison.OrdinalIgnoreCase)
+                || key.EndsWith("model", StringComparison.OrdinalIgnoreCase))
+            {
+                return "file";
+            }
+
+            return "";
+        }
+
+        private static void EnsureValidIdentifier(string value)
+        {
+            if (!SqlIdentifier.IsValid(value))
+                throw new ArgumentException("数据库标识符不合法：" + value, "value");
         }
     }
 }

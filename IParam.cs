@@ -33,6 +33,7 @@ namespace CV_app
         public virtual int index { get; set; }
 
         private string _value="";
+        internal Action<string, string, string> PersistValue { get; set; }
 
         /// <summary>
         /// 参数值,赋值后会自动保存到数据库
@@ -45,14 +46,21 @@ namespace CV_app
             }
             set
             {
-                if (_value!="")
-                {
-                        ZDatabase.Instance().UpdateValueById(tablename, id.ToString(), value);
-                }
-                // 触发事件
-                ValueChanged?.Invoke(this,EventArgs.Empty);
+                if (string.Equals(_value, value, StringComparison.Ordinal))
+                    return;
+
+                if (PersistValue != null)
+                    PersistValue(tablename, id.ToString(), value);
+                else
+                    ZDatabase.Instance().UpdateValueById(tablename, id.ToString(), value);
                 _value = value;
+                ValueChanged?.Invoke(this,EventArgs.Empty);
             }
+        }
+
+        internal void LoadValue(string loadedValue)
+        {
+            _value = loadedValue ?? "";
         }
         /// <summary>
         /// 备注

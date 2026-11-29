@@ -1,28 +1,61 @@
 using Emgu.CV;
 using OcrLiteLib;
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace CV_app
 {
     internal class Parameters
     {
-        private Database database = new Database();
+        private readonly Database database = new Database();
 
         public bool initialParameters()
         {
-            initPPOCR();
-            initQRCode();
-            initFilePath();
-            string fname = AppDomain.CurrentDomain.BaseDirectory + "\\Models\\Pattern1.bmp";
-            GlobalVar.templateImg = CvInvoke.Imread(fname);
-            return false;
+            string error;
+            return initialParameters(out error);
         }
 
-        private bool initPPOCR()
+        public bool initialParameters(out string error)
         {
-            string detPath, recPath;
+            var errors = new List<string>();
+            error = "";
+
+            initFilePath();
+
+            string modelError;
+            if (!initPPOCR(out modelError))
+                errors.Add(modelError);
+
+            if (Convert.ToBoolean(database.getValue("readqr")))
+            {
+                if (!initQRCode(out modelError))
+                    errors.Add(modelError);
+            }
+            else
+            {
+                ClearQrCode();
+            }
+
+            if (!initTemplate(out modelError))
+                errors.Add(modelError);
+
+            if (errors.Count > 0)
+            {
+                error = string.Join(Environment.NewLine, errors);
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool initPPOCR(out string error)
+        {
+            error = "";
+            string detPath;
+            string recPath;
             bool engServer = Convert.ToBoolean(database.getValue("engserver"));
+
             if (!engServer)
             {
                 detPath = database.getValue("detpath");
@@ -36,70 +69,194 @@ namespace CV_app
 
             string clsPath = database.getValue("clspath");
             string keysPath = database.getValue("keyspath");
-            
-            bool isDetExists = File.Exists(detPath);
-            bool isClsExists = File.Exists(clsPath);
-            bool isRecExists = File.Exists(recPath);
-            bool isKeysExists = File.Exists(recPath);
-            if (isDetExists && isClsExists && isRecExists && isKeysExists)
+
+            if (!File.Exists(detPath))
+                error += "检测模型不存在：" + detPath + Environment.NewLine;
+            if (!File.Exists(clsPath))
+                error += "方向分类模型不存在：" + clsPath + Environment.NewLine;
+            if (!File.Exists(recPath))
+                error += "识别模型不存在：" + recPath + Environment.NewLine;
+            if (!File.Exists(keysPath))
+                error += "字典文件不存在：" + keysPath + Environment.NewLine;
+
+            if (error.Length > 0)
+                return false;
+
+            OcrLite newEngine = null;
+            try
             {
-                GlobalVar.ocrEngin = new OcrLite();
-                GlobalVar.ocrEngin.InitModels(detPath, clsPath, recPath, keysPath, 4);
-                Console.WriteLine("OCR初始化完成！");
+                newEngine = new OcrLite();
+                newEngine.InitModels(detPath, clsPath, recPath, keysPath, 4);
+
+                OcrLite oldEngine;
+                lock (GlobalVar.OcrEngineLock)
+                {
+                    oldEngine = GlobalVar.ocrEngin;
+                    GlobalVar.ocrEngin = newEngine;
+                }
+
+                newEngine = null;
+                IDisposable disposableEngine = oldEngine as IDisposable;
+                if (disposableEngine != null)
+                    disposableEngine.Dispose();
+                GlobalVar.log.AppandText("OCR初始化完成");
                 return true;
             }
-            else
+            catch (Exception ex)
             {
-                Console.WriteLine("OCR初始化失败，请确认模型文件夹和文件后，重新初始化！");
+                IDisposable disposableEngine = newEngine as IDisposable;
+                if (disposableEngine != null)
+                    disposableEngine.Dispose();
+                error = "OCR 初始化失败：" + ex.Message;
+                ClearOcrEngine();
                 return false;
             }
         }
 
-        private bool initQRCode()
+        private bool initQRCode(out string error)
         {
+            error = "";
             string detProto = database.getValue("detproto");
             string detModel = database.getValue("detmodel");
             string supRsProto = database.getValue("suprsproto");
             string supRsModel = database.getValue("suprsmodel");
-            bool isDetProtoExists = File.Exists(detProto);
-            bool isDetModelExists = File.Exists(detModel);
-            bool isSRProtoExists = File.Exists(supRsProto);
-            bool isSRModelExists = File.Exists(supRsModel);
-            if (isDetProtoExists && isDetModelExists && isSRProtoExists && isSRModelExists)
+
+            if (!File.Exists(detProto))
+                error += "二维码检测配置不存在：" + detProto + Environment.NewLine;
+            if (!File.Exists(detModel))
+                error += "二维码检测模型不存在：" + detModel + Environment.NewLine;
+            if (!File.Exists(supRsProto))
+                error += "二维码超分配置不存在：" + supRsProto + Environment.NewLine;
+            if (!File.Exists(supRsModel))
+                error += "二维码超分模型不存在：" + supRsModel + Environment.NewLine;
+
+            if (error.Length > 0)
             {
-                GlobalVar.qRCode = new WeChatQRCode(detProto, detModel, supRsProto, supRsModel);
+                ClearQrCode();
+                return false;
+            }
+
+            WeChatQRCode newQrCode = null;
+            try
+            {
+                newQrCode =
+                    new WeChatQRCode(detProto, detModel, supRsProto, supRsModel);
+                WeChatQRCode oldQrCode;
+                lock (GlobalVar.QrCodeLock)
+                {
+                    oldQrCode = GlobalVar.qRCode;
+                    GlobalVar.qRCode = newQrCode;
+                }
+
+                newQrCode = null;
+                IDisposable disposableQrCode = oldQrCode as IDisposable;
+                if (disposableQrCode != null)
+                    disposableQrCode.Dispose();
                 return true;
             }
-            else
+            catch (Exception ex)
             {
-                Console.WriteLine("QR初始化失败，请确认模型文件夹和文件后，重新初始化！");
+                IDisposable disposableQrCode = newQrCode as IDisposable;
+                if (disposableQrCode != null)
+                    disposableQrCode.Dispose();
+                error = "二维码初始化失败：" + ex.Message;
+                ClearQrCode();
                 return false;
             }
         }
 
-        private bool initFilePath()
+        private bool initTemplate(out string error)
         {
-            string appPath = AppDomain.CurrentDomain.BaseDirectory;
-            string appDir = Directory.GetParent(appPath).FullName;
-            string modelsDir = appPath + "Models";
-            string detPath = modelsDir + "\\ch_PP-OCRv2_det_infer.onnx";
-            string recPath = modelsDir + "\\ch_PP-OCRv2_rec_infer.onnx";
-            string clsPath = modelsDir + "\\ch_ppocr_mobile_v2.0_cls_infer.onnx";
-            string keysPath = modelsDir + "\\ppocr_keys_v1.txt";
-            string detProto = modelsDir + "\\detect.prototxt";
-            string detModel = modelsDir + "\\detect.caffemodel";
-            string supRsProto = modelsDir + "\\sr.prototxt";
-            string supRsModel = modelsDir + "\\sr.caffemodel";
-            database.setValue("detpath", detPath);
-            database.setValue("recpath", recPath);
-            database.setValue("clspath", clsPath);
-            database.setValue("keyspath", keysPath);
-            database.setValue("detproto", detProto);
-            database.setValue("detmodel", detModel);
-            database.setValue("suprsproto", supRsProto);
-            database.setValue("suprsmodel", supRsModel);
+            string path = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "Models",
+                "Pattern1.bmp");
 
-            return false;
+            if (!File.Exists(path))
+            {
+                error = "模板图片不存在：" + path;
+                return false;
+            }
+
+            Mat template = CvInvoke.Imread(path);
+            if (template == null || template.IsEmpty)
+            {
+                if (template != null)
+                    template.Dispose();
+                error = "模板图片无法读取：" + path;
+                return false;
+            }
+
+            Mat oldTemplate;
+            lock (GlobalVar.TemplateLock)
+            {
+                oldTemplate = GlobalVar.templateImg;
+                GlobalVar.templateImg = template;
+            }
+
+            if (oldTemplate != null)
+                oldTemplate.Dispose();
+            error = "";
+            return true;
+        }
+
+        private void initFilePath()
+        {
+            string modelsDir = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "Models");
+
+            SetPathWhenMissingOrUnavailable("detpath",
+                Path.Combine(modelsDir, "ch_PP-OCRv2_det_infer.onnx"));
+            SetPathWhenMissingOrUnavailable("recpath",
+                Path.Combine(modelsDir, "ch_PP-OCRv2_rec_infer.onnx"));
+            SetPathWhenMissingOrUnavailable("clspath",
+                Path.Combine(modelsDir, "ch_ppocr_mobile_v2.0_cls_infer.onnx"));
+            SetPathWhenMissingOrUnavailable("keyspath",
+                Path.Combine(modelsDir, "ppocr_keys_v1.txt"));
+            SetPathWhenMissingOrUnavailable("detproto",
+                Path.Combine(modelsDir, "detect.prototxt"));
+            SetPathWhenMissingOrUnavailable("detmodel",
+                Path.Combine(modelsDir, "detect.caffemodel"));
+            SetPathWhenMissingOrUnavailable("suprsproto",
+                Path.Combine(modelsDir, "sr.prototxt"));
+            SetPathWhenMissingOrUnavailable("suprsmodel",
+                Path.Combine(modelsDir, "sr.caffemodel"));
+        }
+
+        private void SetPathWhenMissingOrUnavailable(string key, string localPath)
+        {
+            string configured = database.getValue(key);
+            if (string.IsNullOrWhiteSpace(configured) || !File.Exists(configured))
+                database.setValue(key, localPath);
+        }
+
+        private static void ClearOcrEngine()
+        {
+            OcrLite oldEngine;
+            lock (GlobalVar.OcrEngineLock)
+            {
+                oldEngine = GlobalVar.ocrEngin;
+                GlobalVar.ocrEngin = null;
+            }
+
+            IDisposable disposableEngine = oldEngine as IDisposable;
+            if (disposableEngine != null)
+                disposableEngine.Dispose();
+        }
+
+        private static void ClearQrCode()
+        {
+            WeChatQRCode oldQrCode;
+            lock (GlobalVar.QrCodeLock)
+            {
+                oldQrCode = GlobalVar.qRCode;
+                GlobalVar.qRCode = null;
+            }
+
+            IDisposable disposableQrCode = oldQrCode as IDisposable;
+            if (disposableQrCode != null)
+                disposableQrCode.Dispose();
         }
     }
 }
