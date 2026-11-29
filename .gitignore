@@ -40,8 +40,7 @@ Images/
 Models/*
 !Models/README.md
 
-# Private SDK/output files
-third_party/
+# Private runtime output files
 *.onnx
 *.caffemodel
 *.prototxt
@@ -92,6 +91,7 @@ StyleCopReport.xml
 *.iobj
 *.pch
 *.pdb
+!third_party/OcrLib/lib/OcrLib.pdb
 *.ipdb
 *.pgc
 *.pgd

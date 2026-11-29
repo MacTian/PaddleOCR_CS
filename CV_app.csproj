@@ -71,15 +71,20 @@
   </PropertyGroup>
   <PropertyGroup>
     <ApplicationIcon>logo.ico</ApplicationIcon>
-    <GalaxySdkDir Condition="'$(GalaxySdkDir)' == ''">$(GX_SDK_DIR)</GalaxySdkDir>
-    <OcrLibDir Condition="'$(OcrLibDir)' == ''">$(OCR_LIB_DIR)</OcrLibDir>
+    <ThirdPartyRoot>$(MSBuildProjectDirectory)\third_party</ThirdPartyRoot>
+    <GalaxySdkDir Condition="'$(GalaxySdkDir)' == '' and '$(GX_SDK_DIR)' != ''">$(GX_SDK_DIR)</GalaxySdkDir>
+    <OcrLibDir Condition="'$(OcrLibDir)' == '' and '$(OCR_LIB_DIR)' != ''">$(OCR_LIB_DIR)</OcrLibDir>
+    <GalaxySdkDir Condition="'$(GalaxySdkDir)' == ''">$(ThirdPartyRoot)\GalaxySDK\2.6.2611.9031</GalaxySdkDir>
+    <OcrLibDir Condition="'$(OcrLibDir)' == ''">$(ThirdPartyRoot)\OcrLib\lib</OcrLibDir>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="GxIAPINET" Condition="Exists('$(GalaxySdkDir)\GxIAPINET.dll')">
       <HintPath>$(GalaxySdkDir)\GxIAPINET.dll</HintPath>
+      <Private>True</Private>
     </Reference>
     <Reference Include="OcrLib" Condition="Exists('$(OcrLibDir)\OcrLib.dll')">
       <HintPath>$(OcrLibDir)\OcrLib.dll</HintPath>
+      <Private>True</Private>
     </Reference>
     <Reference Include="System" />
     <Reference Include="System.ComponentModel.Composition" />
@@ -211,12 +216,29 @@
     <PackageReference Include="Emgu.CV.Bitmap">
       <Version>4.5.4.4788</Version>
     </PackageReference>
+    <PackageReference Include="clipper_library">
+      <Version>6.2.1</Version>
+    </PackageReference>
     <PackageReference Include="Microsoft.Data.Sqlite">
       <Version>6.0.1</Version>
     </PackageReference>
     <PackageReference Include="Microsoft.ML.OnnxRuntime">
       <Version>1.10.0</Version>
     </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(GalaxySdkDir)\GxIAPI.dll"
+          Condition="Exists('$(GalaxySdkDir)\GxIAPI.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="$(GalaxySdkDir)\EULA.rtf"
+          Condition="Exists('$(GalaxySdkDir)\EULA.rtf')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="$(GalaxySdkDir)\galaxy_3rd_party_licenses.txt"
+          Condition="Exists('$(GalaxySdkDir)\galaxy_3rd_party_licenses.txt')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <None Include="Resources\imagesfolder.png" />

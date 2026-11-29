@@ -60,4 +60,13 @@
 #*.pdf   diff=astextplain
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
+
+# Native and managed binaries
+*.dll binary
+*.pdb binary
+
+# Preserve upstream license/source whitespace exactly
+third_party/GalaxySDK/** -whitespace
+third_party/OcrLib/source/** -whitespace
+third_party/OcrLib/LICENSE -whitespace
 #*.RTF   diff=astextplain

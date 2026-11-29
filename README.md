@@ -40,26 +40,32 @@
 - Windows 10/11 x64
 - Visual Studio 2019 或更高版本
 - .NET Framework 4.7.2 Developer Pack
-- Galaxy 工业相机驱动和 `GxIAPINET.dll`
-- 与目标平台匹配的 `OcrLib.dll`
+- Galaxy 工业相机驱动
 
 ## 外部依赖
 
-仓库不包含厂商 SDK、OCR 动态库和模型文件。构建前设置：
-
-```powershell
-$env:GX_SDK_DIR = "C:\third_party\galaxy\sdk"
-$env:OCR_LIB_DIR = "C:\third_party\ocrlib"
-```
-
-目录要求：
+仓库已经包含本次需要的两个托管 DLL：
 
 ```text
-%GX_SDK_DIR%\GxIAPINET.dll
-%OCR_LIB_DIR%\OcrLib.dll
+third_party/GalaxySDK/2.6.2611.9031/GxIAPINET.dll
+third_party/GalaxySDK/2.6.2611.9031/GxIAPI.dll
+third_party/OcrLib/lib/OcrLib.dll
 ```
 
-SDK 所需的 native DLL 仍须由安装程序或部署目录提供。模型文件放置规则见
+`GxIAPINET.dll` 和 `GxIAPI.dll` 从大恒官方 Galaxy Windows SDK 提取，
+来源、版本和 SHA-256 记录在
+[third_party/GalaxySDK/2.6.2611.9031/NOTICE.md](third_party/GalaxySDK/2.6.2611.9031/NOTICE.md)。
+`OcrLib.dll` 由 GPLv2 上游源码构建，构建工程、源码和许可证位于
+[third_party/OcrLib](third_party/OcrLib)。
+
+如需替换为厂商更新版本，可以通过环境变量覆盖：
+
+```powershell
+$env:GX_SDK_DIR = "C:\vendor\galaxy-sdk"
+$env:OCR_LIB_DIR = "C:\vendor\ocrlib"
+```
+
+相机驱动仍需在工控机上安装。模型文件不随仓库分发，放置规则见
 [Models/README.md](Models/README.md)。
 
 ## 数据库
@@ -76,8 +82,14 @@ msbuild CV_app.sln /t:Build /p:Configuration=Release /p:Platform=x64 `
   /p:GalaxySdkDir="$env:GX_SDK_DIR" /p:OcrLibDir="$env:OCR_LIB_DIR"
 ```
 
-缺少 `GxIAPINET.dll` 或 `OcrLib.dll` 时构建会直接给出明确错误，不再依赖
-开发者电脑上的绝对路径。
+未设置环境变量时，构建自动使用 `third_party` 中的已校验依赖。缺少 DLL
+时仍会给出明确错误，不再依赖开发者电脑上的绝对路径。
+
+重新构建 `OcrLib.dll`：
+
+```bash
+dotnet build third_party/OcrLib/OcrLib.csproj -c Release
+```
 
 ## 测试
 
@@ -92,5 +104,6 @@ dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj
 
 ## 许可证
 
-项目许可证尚未由仓库所有者确定。第三方组件条款见
+项目许可证尚未由仓库所有者确定。`OcrLib.dll` 使用 GPLv2，发布组合应用
+前必须确认应用整体许可能够满足 GPLv2。完整第三方条款见
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

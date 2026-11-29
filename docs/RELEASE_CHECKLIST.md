@@ -4,14 +4,16 @@
 
 - [ ] Choose and commit the application `LICENSE`.
 - [ ] Confirm Emgu CV open-source or commercial deployment rights.
-- [ ] Record OcrLib, Galaxy SDK, ONNX Runtime, SQLite, and model licenses.
+- [ ] Review the bundled OcrLib GPLv2 source/license and choose a compatible application license.
+- [ ] Review the bundled Galaxy SDK EULA and third-party notices.
+- [ ] Record ONNX Runtime, SQLite, Emgu CV, and model licenses.
 - [ ] Ship `THIRD_PARTY_NOTICES.md` and required license files.
 - [ ] Confirm the installer may redistribute every native DLL.
 
 ## Build
 
 - [ ] Build on a clean Windows machine with .NET Framework 4.7.2 Developer Pack.
-- [ ] Set `GX_SDK_DIR` and `OCR_LIB_DIR`; do not use developer absolute paths.
+- [ ] Verify bundled DLL hashes, or explicitly override `GX_SDK_DIR` and `OCR_LIB_DIR`.
 - [ ] Run `dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj`.
 - [ ] Build `Release|x64` and inspect warnings.
 - [ ] Verify all NuGet runtime assets are copied for x64.
