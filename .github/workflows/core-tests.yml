@@ -12,4 +12,15 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.x
+      - run: dotnet build third_party/OcrLib/OcrLib.csproj -c Release -v minimal
       - run: dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj -v minimal
+
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet msbuild CV_app.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
+      - run: dotnet msbuild CV_app.csproj /t:Build /p:Configuration=Release /p:Platform=x64

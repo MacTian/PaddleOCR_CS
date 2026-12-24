@@ -13,41 +13,6 @@ namespace CV_app
     {
         private readonly Database database = new Database();
 
-        public Rectangle createROI(Mat image)
-        {
-            string[] info = database.getValue("mark_data").Split('$');
-            if (info.Length < 5)
-                throw new InvalidOperationException("标刻数据格式不完整。");
-
-            double lasercx = ConvertToDouble(info[1]);
-            double lasercy = ConvertToDouble(info[2]);
-            double laserca = ConvertToDouble(info[3]);
-            double lasercb = ConvertToDouble(info[4]);
-            double visionox = ConvertToDouble(database.getValue("visionox"));
-            double visionoy = ConvertToDouble(database.getValue("visionoy"));
-            double visionor = ConvertToDouble(database.getValue("visionor"));
-            double laserox = ConvertToDouble(database.getValue("laserox"));
-            double laseroy = ConvertToDouble(database.getValue("laseroy"));
-            double scale = ConvertToDouble(database.getValue("scale"));
-            double rangex = ConvertToDouble(database.getValue("rangex"));
-            double rangey = ConvertToDouble(database.getValue("rangey"));
-
-            double rx = visionox + (lasercx - laserox) * scale
-                - visionor - rangex * scale;
-            double ry = visionoy - (lasercy - laseroy) * scale
-                + visionor + rangey * scale;
-            double ra = laserca * scale + rangex * scale * 2;
-            double rb = lasercb * scale + rangey * scale * 2;
-            var region = new Rectangle(
-                (int)rx,
-                (int)ry - (int)rb,
-                Math.Max(1, (int)ra),
-                Math.Max(1, (int)rb));
-
-            CvInvoke.Rectangle(image, region, new MCvScalar(255, 0, 0), 1);
-            return region;
-        }
-
         public OcrResult recognizeText(Mat image)
         {
             if (GlobalVar.ocrEngin == null || image == null || image.IsEmpty)
@@ -99,12 +64,12 @@ namespace CV_app
             if (!configurationValid)
             {
                 GlobalVar.log.AppandText("OCR比对失败：标刻内容为空");
-                GlobalVar.iNG += 1;
+                GlobalVar.Counters.IncrementNg();
                 return true;
             }
 
             if (isNg)
-                GlobalVar.iNG += 1;
+                GlobalVar.Counters.IncrementNg();
             return isNg;
         }
 

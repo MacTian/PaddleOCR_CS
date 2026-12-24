@@ -1,4 +1,5 @@
 ﻿using Emgu.CV;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Text;
@@ -66,13 +67,22 @@ namespace OcrLiteLib
             return sb.ToString();
         }
     }
-    public sealed class OcrResult
+    public sealed class OcrResult : IDisposable
     {
         public List<TextBlock> TextBlocks { get; set; }
         public float DbNetTime { get; set; }
         public Mat BoxImg { get; set; }
         public float DetectTime { get; set; }
         public string StrRes { get; set; }
+
+        public void Dispose()
+        {
+            if (BoxImg != null)
+            {
+                BoxImg.Dispose();
+                BoxImg = null;
+            }
+        }
 
         public override string ToString()
         {

@@ -32,5 +32,5 @@ The build target copies `OcrLib.dll` and `OcrLib.pdb` into `lib/`.
 
 | File | SHA-256 |
 | --- | --- |
-| `lib/OcrLib.dll` | `04067f8e71ca805b9474c04b3331294f681982262943c1a5b54bb2985dca0d69` |
-| `lib/OcrLib.pdb` | `2e9d975e745b6082b0579b98a680c3fd4d49e682731910f001dbad8219aedd8a` |
+| `lib/OcrLib.dll` | `56c251abed8ab3b579186db5af73e109f6818bb4bc62667fb9722a4f01a609d1` |
+| `lib/OcrLib.pdb` | `0af665a795dcc801a995792635b1a6f91c19bffbee25663261c3abcfc4765a93` |

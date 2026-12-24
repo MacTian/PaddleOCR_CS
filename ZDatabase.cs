@@ -9,7 +9,7 @@ namespace CV_app
 {
     public class ZDatabase : IDisposable
     {
-        private static ZDatabase zDatabase;
+        private static volatile ZDatabase zDatabase;
         private static readonly object locker = new object();
         private readonly object sync = new object();
         private readonly SqliteConnection connection;
@@ -23,7 +23,8 @@ namespace CV_app
 
         internal ZDatabase(string databasePath)
         {
-            connection = new SqliteConnection("Data Source=" + databasePath);
+            connection = new SqliteConnection(
+                "Data Source=" + databasePath + ";Pooling=False");
             connection.Open();
             EnsureSchema();
         }
@@ -84,94 +85,12 @@ namespace CV_app
                             parameter.LoadValue(
                                 reader.IsDBNull(3) ? "" : reader.GetString(3));
                             parameters[parameter.ename] = parameter;
-
-                            if (parameter.ename == "test")
-                                parameter.ValueChanged += log_level_changed;
                         }
                     }
                 }
             }
 
             return parameters;
-        }
-
-        public void log_level_changed(object sender, EventArgs e)
-        {
-            Console.WriteLine("参数已变更");
-        }
-
-        public List<string> GetAllProductNames()
-        {
-            var productNames = new List<string>();
-
-            lock (sync)
-            {
-                using (SqliteCommand command = connection.CreateCommand())
-                {
-                    command.CommandText =
-                        "SELECT name FROM sqlite_master "
-                        + "WHERE type = 'table' AND name LIKE 'pro_%';";
-
-                    using (SqliteDataReader reader = command.ExecuteReader())
-                    {
-                        while (reader.Read())
-                        {
-                            string tableName = reader.GetString(0);
-                            productNames.Add(tableName.Substring(4));
-                        }
-                    }
-                }
-            }
-
-            return productNames;
-        }
-
-        public string CreateProductParamTable(
-            string name,
-            string form_name = "")
-        {
-            EnsureValidIdentifier(name);
-            string source = string.IsNullOrWhiteSpace(form_name)
-                ? "pro_default"
-                : "pro_" + form_name;
-            EnsureValidIdentifier(source);
-
-            lock (sync)
-            {
-                using (SqliteCommand command = connection.CreateCommand())
-                {
-                    command.CommandText =
-                        "CREATE TABLE " + SqlIdentifier.Quote("pro_" + name)
-                        + " AS SELECT * FROM " + SqlIdentifier.Quote(source) + ";";
-                    command.ExecuteNonQuery();
-                }
-            }
-
-            return name;
-        }
-
-        public bool DeleteProductParamTable(string name)
-        {
-            if (name == "default")
-                return false;
-
-            EnsureValidIdentifier(name);
-            lock (sync)
-            {
-                using (SqliteCommand command = connection.CreateCommand())
-                {
-                    command.CommandText =
-                        "DROP TABLE " + SqlIdentifier.Quote("pro_" + name) + ";";
-                    command.ExecuteNonQuery();
-                }
-            }
-
-            return true;
-        }
-
-        public bool DelectProductParamTable(string name)
-        {
-            return DeleteProductParamTable(name);
         }
 
         public bool UpdateValueById(string tablename, string id, string value)
@@ -213,7 +132,8 @@ namespace CV_app
             string key,
             string value,
             string type = "",
-            string note = "")
+            string note = "",
+            string setting = "")
         {
             EnsureValidIdentifier(key);
 
@@ -223,15 +143,29 @@ namespace CV_app
                 {
                     command.CommandText =
                         "INSERT INTO app_ccd(name,ename,value,setting,note,type) "
-                        + "SELECT @name,@ename,@value,'',@note,@type "
+                        + "SELECT @name,@ename,@value,@setting,@note,@type "
                         + "WHERE NOT EXISTS "
                         + "(SELECT 1 FROM app_ccd WHERE ename=@ename);";
                     command.Parameters.AddWithValue("@name", key);
                     command.Parameters.AddWithValue("@ename", key);
                     command.Parameters.AddWithValue("@value", value ?? "");
+                    command.Parameters.AddWithValue("@setting", setting ?? "");
                     command.Parameters.AddWithValue("@note", note ?? "");
                     command.Parameters.AddWithValue("@type", type ?? "");
                     command.ExecuteNonQuery();
+                }
+
+                if (!string.IsNullOrEmpty(setting))
+                {
+                    using (SqliteCommand command = connection.CreateCommand())
+                    {
+                        command.CommandText =
+                            "UPDATE app_ccd SET setting=@setting "
+                            + "WHERE ename=@ename AND (setting IS NULL OR setting='');";
+                        command.Parameters.AddWithValue("@setting", setting);
+                        command.Parameters.AddWithValue("@ename", key);
+                        command.ExecuteNonQuery();
+                    }
                 }
 
                 using (SqliteCommand command = connection.CreateCommand())
@@ -272,8 +206,17 @@ namespace CV_app
                 EnsureParameter(
                     item.Key,
                     item.Value,
-                    GetParameterType(item.Key));
+                    GetParameterType(item.Key),
+                    "",
+                    GetParameterSetting(item.Key));
             }
+        }
+
+        private static string GetParameterSetting(string key)
+        {
+            if (key == "imagesave")
+                return "null,ng,all";
+            return "";
         }
 
         private static string GetParameterType(string key)

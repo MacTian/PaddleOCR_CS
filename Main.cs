@@ -120,8 +120,7 @@ namespace CV_app
             }
             else
             {
-                GlobalVar.iCount = 0;
-                GlobalVar.iNG = 0;
+                GlobalVar.Counters.Reset();
                 lblTotal.Text = "0";
                 lblNG.Text = "0";
             }
@@ -191,6 +190,13 @@ namespace CV_app
             {
                 Log("释放相机失败：" + ex.Message);
             }
+        }
+
+        internal void HandleCameraOffline()
+        {
+            SetCameraOffline();
+            ReleaseCamera();
+            Log("相机离线，已断开连接");
         }
 
         private void SetCameraOffline()

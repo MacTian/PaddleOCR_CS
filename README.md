@@ -6,7 +6,7 @@
 ## 功能
 
 - OCR 文字检测与识别
-- 二维码/条码检测
+- 二维码检测与可选内容校验（WeChat QR Code）
 - 大恒 Galaxy 工业相机采集
 - ROI、模板匹配和图像预处理
 - 激光打标坐标计算
@@ -17,12 +17,15 @@
 - 相机 SDK 回调只复制最新帧，模板匹配、OCR、二维码、UI 更新和存图由独立
   工作线程执行。处理不过来时会丢弃旧帧，而不是阻塞相机采集。
 - OCR 引擎、二维码模型和模板切换使用同步保护，避免设置保存时回收正在使用
-  的 native 对象。
+  的 native 对象；`OcrLite` 及推理中间 `Mat` 均按帧释放。
 - 模板匹配同时校验搜索区域、OCR 区域和匹配置信度。低置信度会进入 NG，
   不会继续对任意位置执行 OCR。
+- 计数、NG 计数和输出脉冲由线程安全的 Core 策略管理；二维码模型初始化失败
+  会自动关闭 `readqr`，避免持续产生 NG。
+- 参数编辑会校验阈值、枚举、奇偶和负数范围；`imagesave` 等列表参数保存候选值。
+- 图像保存目录、磁盘空间检查和记录查看统一使用 `imagespath`；日志按大小轮转。
 - SQLite 参数使用参数化写入，首次启动自动建表并补齐默认参数；旧版
   `app.cfg` 可以直接沿用并由程序迁移。
-- 图像保存目录、磁盘空间检查和记录查看统一使用 `imagespath`。
 
 ## 关键参数
 
@@ -31,15 +34,18 @@
 | `cameraid` | 相机 User ID，默认 `CCD1` |
 | `imagespath` | 图片根目录，可使用绝对路径或程序目录下的相对路径 |
 | `imagesave` | `null`、`ng` 或 `all` |
+| `mindiskfree` | 剩余磁盘空间低于该值（MB）时停止存图，默认 `1000` |
 | `matchthreshold` | 模板匹配置信度，默认 `0.8` |
 | `xstart/ystart/swidth/sheight` | 模板搜索区域；宽或高为 `0` 时搜索整幅图像 |
 | `readqr` | 二维码识别开关，模型校验成功后才允许开启 |
+| `qrcontent` | 二维码期望内容，留空表示只要求解码成功；非空时未匹配判 NG |
 
 ## 运行环境
 
 - Windows 10/11 x64
 - Visual Studio 2019 或更高版本
-- .NET Framework 4.7.2 Developer Pack
+- .NET 8 SDK（`global.json` 要求 8.0.x，`rollForward: latestFeature`）
+- .NET Framework 4.7.2 Developer Pack（CI 也使用 NuGet ReferenceAssemblies 提供引用程序集）
 - Galaxy 工业相机驱动
 
 ## 外部依赖
@@ -82,6 +88,11 @@ msbuild CV_app.sln /t:Build /p:Configuration=Release /p:Platform=x64 `
   /p:GalaxySdkDir="$env:GX_SDK_DIR" /p:OcrLibDir="$env:OCR_LIB_DIR"
 ```
 
+主项目为 SDK 风格 `net472` 工程，CI 会在 `windows-latest` 上执行
+`dotnet msbuild` 构建；在安装 .NET 8 SDK 的 Linux/WSL 环境也可用
+`dotnet msbuild CV_app.csproj /t:Build /p:Configuration=Release /p:Platform=x64`
+做编译检查。
+
 未设置环境变量时，构建自动使用 `third_party` 中的已校验依赖。缺少 DLL
 时仍会给出明确错误，不再依赖开发者电脑上的绝对路径。
 
@@ -90,6 +101,16 @@ msbuild CV_app.sln /t:Build /p:Configuration=Release /p:Platform=x64 `
 ```bash
 dotnet build third_party/OcrLib/OcrLib.csproj -c Release
 ```
+
+## 发布
+
+仓库目前不包含安装包工程，按以下方式交付：
+
+1. 以 `Release|x64` 构建，取 `bin/x64/Release/` 目录。
+2. 将模型和现场模板放入同级 `Models/` 目录；保留 `GxIAPI.dll`、
+   `GxIAPINET.dll`、`OcrLib.dll` 及 Emgu/ONNX Runtime/SQLite 原生依赖。
+3. 在工控机安装 Galaxy 相机驱动，按
+   [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) 完成现场验收。
 
 ## 测试
 

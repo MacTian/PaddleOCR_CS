@@ -16,7 +16,7 @@ namespace CV_app.Core.Tests
             "6f30a5600e7b83afc64e268d932f85ba9771fa98e00b85e55f15b9ad0f8d7a63")]
         [InlineData(
             "third_party/OcrLib/lib/OcrLib.dll",
-            "04067f8e71ca805b9474c04b3331294f681982262943c1a5b54bb2985dca0d69")]
+            "56c251abed8ab3b579186db5af73e109f6818bb4bc62667fb9722a4f01a609d1")]
         public void BundledBinaryMatchesRecordedHash(string relativePath, string expected)
         {
             string root = FindRepositoryRoot();

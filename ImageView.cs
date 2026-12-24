@@ -32,59 +32,42 @@ namespace CV_app
         // 获得预览图片文件路径下的图片集合
         public static List<string> GetImgCollection(string path)
         {
-            try
-            {
-                string[] imgarray = Directory.GetFiles(path);
-                var result = from imgstring in imgarray
-                             where imgstring.EndsWith("jpg", StringComparison.OrdinalIgnoreCase) ||
-                             imgstring.EndsWith("png", StringComparison.OrdinalIgnoreCase) ||
-                             imgstring.EndsWith("bmp", StringComparison.OrdinalIgnoreCase)
-                             select imgstring;
-                return result.ToList();
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            string[] imgarray = Directory.GetFiles(path);
+            return imgarray
+                .Where(imgstring =>
+                    imgstring.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                    imgstring.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                    imgstring.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                    imgstring.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(imgstring => Path.GetFileName(imgstring), StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
         // 第二步
         // 获得打开图片在图片集合中的索引
         private int GetIndex(string imagepath)
         {
-            try
-            {
-                int index = 0;
-                for (int i = 0; i < imagelist.Count; i++)
-                {
-                    if (imagelist[i].Equals(imagepath))
-                    {
-                        index = i;
-                        break;
-                    }
-                }
+            if (imagelist == null || imagelist.Count == 0)
+                return 0;
 
-                return index;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            int index = imagelist.IndexOf(imagepath);
+            return index < 0 ? 0 : index;
         }
 
         // 切换图片的方法
         private void SwitchImg(int index)
         {
-            try
-            {
-                newbitmap = Image.FromFile(imagelist[index]);
-                picBoxView.Image = newbitmap;
-                imgPath = imagelist[index];
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            if (imagelist == null || index < 0 || index >= imagelist.Count)
+                return;
+
+            string nextPath = imagelist[index];
+            Image next = Image.FromFile(nextPath);
+            Image old = newbitmap;
+            newbitmap = next;
+            picBoxView.Image = next;
+            imgPath = nextPath;
+            if (old != null)
+                old.Dispose();
         }
 
         // 第三步
@@ -93,25 +76,14 @@ namespace CV_app
         {
             try
             {
+                if (imagelist == null || imagelist.Count == 0)
+                    return;
                 int index = GetIndex(imgPath);
-                // 释放上一张图片的资源，避免保存的时候出现ExternalException异常
-                if (null != newbitmap)
-                {
-                    newbitmap.Dispose();
-                }
-
-                if (index == 0)
-                {
-                    SwitchImg(imagelist.Count - 1);
-                }
-                else
-                {
-                    SwitchImg(index - 1);
-                }
+                SwitchImg(index == 0 ? imagelist.Count - 1 : index - 1);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                throw;
+                MessageBox.Show("切换图片失败：" + ex.Message);
             }
         }
 
@@ -120,25 +92,14 @@ namespace CV_app
         {
             try
             {
+                if (imagelist == null || imagelist.Count == 0)
+                    return;
                 int index = GetIndex(imgPath);
-                // 释放上一张图片的资源，避免保存的时候出现ExternalException异常            // 经常在调用Save方法的时候都会出现 一个GDI一般性错误,主要原因是文件没有被释放,当保存到原位置时,就会出现该异常,要避免这个错误就要释放图片占有的资源
-                if (null != newbitmap)
-                {
-                    newbitmap.Dispose();
-                }
-
-                if (index != imagelist.Count - 1)
-                {
-                    SwitchImg(index + 1);
-                }
-                else
-                {
-                    SwitchImg(0);
-                }
+                SwitchImg(index == imagelist.Count - 1 ? 0 : index + 1);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                throw;
+                MessageBox.Show("切换图片失败：" + ex.Message);
             }
         }
 
@@ -198,17 +159,27 @@ namespace CV_app
                 return;
             }
 
-            string[] s = Directory.GetFileSystemEntries(root);
+            string[] s;
+            try
+            {
+                s = Directory.GetFileSystemEntries(root);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法读取图像目录：" + ex.Message);
+                return;
+            }
+
+            Array.Sort(s, StringComparer.OrdinalIgnoreCase);
             foreach (string file in s)
             {
-                IntPtr himl = NativeMethods.SHGetFileInfo(file,
-                                                          0,
-                                                          ref shfi,
-                                                          (uint)Marshal.SizeOf(shfi),
-                                                          NativeMethods.SHGFI_DISPLAYNAME
-                                                            | NativeMethods.SHGFI_SYSICONINDEX
-                                                            | NativeMethods.SHGFI_LARGEICON);
-                Debug.Assert(himl == hSysImgList); // should be the same imagelist as the one we set
+                NativeMethods.SHGetFileInfo(file,
+                                            0,
+                                            ref shfi,
+                                            (uint)Marshal.SizeOf(shfi),
+                                            NativeMethods.SHGFI_DISPLAYNAME
+                                              | NativeMethods.SHGFI_SYSICONINDEX
+                                              | NativeMethods.SHGFI_LARGEICON);
                 listView1.Items.Add(shfi.szDisplayName, shfi.iIcon);
             }
         }
@@ -224,7 +195,7 @@ namespace CV_app
             public const uint LVSIL_STATE = 2;
             public const uint LVSIL_GROUPHEADER = 3;
 
-            [DllImport("user32")]
+            [DllImport("user32", CharSet = CharSet.Unicode)]
             public static extern IntPtr SendMessage(IntPtr hWnd,
                                                     uint msg,
                                                     uint wParam,
@@ -239,7 +210,7 @@ namespace CV_app
             public const uint SHGFI_SMALLICON = 0x1;
             public const uint SHGFI_SYSICONINDEX = 0x4000;
 
-            [StructLayout(LayoutKind.Sequential)]
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
             public struct SHFILEINFO
             {
                 public IntPtr hIcon;
@@ -253,7 +224,7 @@ namespace CV_app
                 public string szTypeName;
             };
 
-            [DllImport("shell32")]
+            [DllImport("shell32", CharSet = CharSet.Unicode)]
             public static extern IntPtr SHGetFileInfo(string pszPath,
                                                       uint dwFileAttributes,
                                                       ref SHFILEINFO psfi,
@@ -271,32 +242,41 @@ namespace CV_app
             if (listView1.SelectedItems.Count == 0)
                 return;
 
-            string sfolder = listView1.SelectedItems[0].Text; //SelectedItems.Count就是：取得值，表示SelectedItems集合的物件数目。
-            string root = PathResolver.ResolveAgainstBase(
-                AppDomain.CurrentDomain.BaseDirectory,
-                database.getValue("imagespath"));
-            filePath = Path.Combine(root, sfolder);
-            if (Directory.Exists(filePath))
-                imagelist = GetImgCollection(filePath);
-            else
-                imagelist = new List<string> { filePath };
-
-            if (imagelist.Count == 0)
+            string sfolder = listView1.SelectedItems[0].Text;
+            try
             {
-                MessageBox.Show("该目录没有可查看图片。");
-                return;
-            }
+                string root = PathResolver.ResolveAgainstBase(
+                    AppDomain.CurrentDomain.BaseDirectory,
+                    database.getValue("imagespath"));
+                filePath = Path.Combine(root, sfolder);
+                if (Directory.Exists(filePath))
+                    imagelist = GetImgCollection(filePath);
+                else
+                    imagelist = new List<string> { filePath };
 
-            listView1.Hide();
-            if (newbitmap != null)
-                newbitmap.Dispose();
-            SwitchImg(0);
+                if (imagelist.Count == 0)
+                {
+                    MessageBox.Show("该目录没有可查看图片。");
+                    return;
+                }
+
+                listView1.Hide();
+                SwitchImg(0);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("打开图片失败：" + ex.Message);
+            }
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            picBoxView.Image = null;
             if (newbitmap != null)
+            {
                 newbitmap.Dispose();
+                newbitmap = null;
+            }
             base.OnFormClosed(e);
         }
     }

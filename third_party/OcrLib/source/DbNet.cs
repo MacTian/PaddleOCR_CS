@@ -12,7 +12,7 @@ using System.Linq;
 
 namespace OcrLiteLib
 {
-    class DbNet
+    class DbNet : IDisposable
     {
         private readonly float[] MeanValues = { 0.485F * 255F, 0.456F * 255F, 0.406F * 255F };
         private readonly float[] NormValues = { 1.0F / 0.229F / 255.0F, 1.0F / 0.224F / 255.0F, 1.0F / 0.225F / 255.0F };
@@ -23,50 +23,70 @@ namespace OcrLiteLib
 
         ~DbNet()
         {
-            dbNet.Dispose();
+            Dispose(false);
+        }
+
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        private void Dispose(bool disposing)
+        {
+            if (dbNet != null)
+            {
+                dbNet.Dispose();
+                dbNet = null;
+            }
         }
 
         public void InitModel(string path, int numThread)
         {
+            SessionOptions op = new SessionOptions();
             try
             {
-                SessionOptions op = new SessionOptions();
                 op.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_EXTENDED;
                 op.InterOpNumThreads = numThread;
                 op.IntraOpNumThreads = numThread;
-                dbNet = new InferenceSession(path, op);
+                var session = new InferenceSession(path, op);
+                if (dbNet != null)
+                    dbNet.Dispose();
+                dbNet = session;
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine(ex.Message + ex.StackTrace);
-                throw ex;
+                throw;
+            }
+            finally
+            {
+                op.Dispose();
             }
         }
 
         public List<TextBox> GetTextBoxes(Mat src, ScaleParam scale, float boxScoreThresh, float boxThresh, float unClipRatio)
         {
-            Mat srcResize = new Mat();
-            CvInvoke.Resize(src, srcResize, new Size(scale.DstWidth, scale.DstHeight));
-            Tensor<float> inputTensors = OcrUtils.SubstractMeanNormalize(srcResize, MeanValues, NormValues);
-            var inputs = new List<NamedOnnxValue>
-            {
-                NamedOnnxValue.CreateFromTensor("input0", inputTensors)
-            };
             try
             {
-                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = dbNet.Run(inputs))
+                using (Mat srcResize = new Mat())
                 {
-                    var resultsArray = results.ToArray();
-                    Console.WriteLine(resultsArray);
-                    var textBoxes = GetTextBoxes(resultsArray, srcResize.Rows, srcResize.Cols, scale, boxScoreThresh, boxThresh, unClipRatio);
-                    return textBoxes;
+                    CvInvoke.Resize(src, srcResize, new Size(scale.DstWidth, scale.DstHeight));
+                    Tensor<float> inputTensors = OcrUtils.SubstractMeanNormalize(srcResize, MeanValues, NormValues);
+                    var inputs = new List<NamedOnnxValue>
+                    {
+                        NamedOnnxValue.CreateFromTensor("input0", inputTensors)
+                    };
+                    using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = dbNet.Run(inputs))
+                    {
+                        var resultsArray = results.ToArray();
+                        return GetTextBoxes(resultsArray, srcResize.Rows, srcResize.Cols, scale, boxScoreThresh, boxThresh, unClipRatio);
+                    }
                 }
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine(ex.Message + ex.StackTrace);
+                return null;
             }
-            return null;
         }
 
         private static List<TextBox> GetTextBoxes(DisposableNamedOnnxValue[] outputTensor, int rows, int cols, ScaleParam s, float boxScoreThresh, float boxThresh, float unClipRatio)
@@ -81,57 +101,56 @@ namespace OcrLiteLib
                 int val = data > boxThresh ? 255 : 0;
                 norf.Add((byte)val);
             }
-            Mat fMapMat = new Mat(rows, cols, DepthType.Cv32F, 1);
-            fMapMat.SetTo(outputData);
-            Console.WriteLine(fMapMat);
 
-            Mat norfMapMat = new Mat(rows, cols, DepthType.Cv8U, 1);
-            norfMapMat.SetTo(norf.ToArray());
-            Console.WriteLine(norfMapMat);
-
-            VectorOfVectorOfPoint contours = new VectorOfVectorOfPoint();
-
-            CvInvoke.FindContours(norfMapMat, contours, null, RetrType.List, ChainApproxMethod.ChainApproxSimple);
-            for (int i = 0; i < contours.Size; i++)
+            using (Mat fMapMat = new Mat(rows, cols, DepthType.Cv32F, 1))
+            using (Mat norfMapMat = new Mat(rows, cols, DepthType.Cv8U, 1))
+            using (VectorOfVectorOfPoint contours = new VectorOfVectorOfPoint())
             {
-                float minEdgeSize = 0;
-                List<PointF> box = GetMiniBox(contours[i], out minEdgeSize);
-                if (minEdgeSize < minArea)
-                {
-                    continue;
-                }
-                double score = GetScore(contours[i], fMapMat);
-                if (score < boxScoreThresh)
-                {
-                    continue;
-                }
-                List<Point> newBox = Unclip(box, unClipRatio);
-                if (newBox == null)
-                {
-                    continue;
-                }
+                fMapMat.SetTo(outputData);
+                norfMapMat.SetTo(norf.ToArray());
 
-                List<PointF> minBox = GetMiniBox(newBox, out minEdgeSize);
-                if (minEdgeSize < minArea + 2)
+                CvInvoke.FindContours(norfMapMat, contours, null, RetrType.List, ChainApproxMethod.ChainApproxSimple);
+                for (int i = 0; i < contours.Size; i++)
                 {
-                    continue;
-                }
-                List<Point> finalPoints = new List<Point>();
-                foreach (var item in minBox)
-                {
-                    int x = (int)(item.X / s.ScaleWidth);
-                    int ptx = Math.Min(Math.Max(x, 0), s.SrcWidth);
+                    float minEdgeSize = 0;
+                    List<PointF> box = GetMiniBox(contours[i], out minEdgeSize);
+                    if (minEdgeSize < minArea)
+                    {
+                        continue;
+                    }
+                    double score = GetScore(contours[i], fMapMat);
+                    if (score < boxScoreThresh)
+                    {
+                        continue;
+                    }
+                    List<Point> newBox = Unclip(box, unClipRatio);
+                    if (newBox == null)
+                    {
+                        continue;
+                    }
 
-                    int y = (int)(item.Y / s.ScaleHeight);
-                    int pty = Math.Min(Math.Max(y, 0), s.SrcHeight);
-                    Point dstPt = new Point(ptx, pty);
-                    finalPoints.Add(dstPt);
-                }
+                    List<PointF> minBox = GetMiniBox(newBox, out minEdgeSize);
+                    if (minEdgeSize < minArea + 2)
+                    {
+                        continue;
+                    }
+                    List<Point> finalPoints = new List<Point>();
+                    foreach (var item in minBox)
+                    {
+                        int x = (int)(item.X / s.ScaleWidth);
+                        int ptx = Math.Min(Math.Max(x, 0), s.SrcWidth);
 
-                TextBox textBox = new TextBox();
-                textBox.Score = (float)score;
-                textBox.Points = finalPoints;
-                rsBoxes.Add(textBox);
+                        int y = (int)(item.Y / s.ScaleHeight);
+                        int pty = Math.Min(Math.Max(y, 0), s.SrcHeight);
+                        Point dstPt = new Point(ptx, pty);
+                        finalPoints.Add(dstPt);
+                    }
+
+                    TextBox textBox = new TextBox();
+                    textBox.Score = (float)score;
+                    textBox.Points = finalPoints;
+                    rsBoxes.Add(textBox);
+                }
             }
             rsBoxes.Reverse();
             return rsBoxes;
@@ -139,9 +158,11 @@ namespace OcrLiteLib
 
         private static List<PointF> GetMiniBox(List<Point> contours, out float minEdgeSize)
         {
-            VectorOfPoint vop = new VectorOfPoint();
-            vop.Push(contours.ToArray<Point>());
-            return GetMiniBox(vop, out minEdgeSize);
+            using (VectorOfPoint vop = new VectorOfPoint())
+            {
+                vop.Push(contours.ToArray<Point>());
+                return GetMiniBox(vop, out minEdgeSize);
+            }
         }
 
         private static List<PointF> GetMiniBox(VectorOfPoint contours, out float minEdgeSize)
@@ -251,44 +272,38 @@ namespace OcrLiteLib
                 int roiWidth = xmax - xmin + 1;
                 int roiHeight = ymax - ymin + 1;
 
-                Image<Gray, float> bitmap = fMapMat.ToImage<Gray, float>();
-                Image<Gray, float> roiBitmap = new Image<Gray, float>(roiWidth, roiHeight);
-                float[,,] dataFloat = bitmap.Data;
-                float[,,] data = roiBitmap.Data;
-
-                for (int j = ymin; j < ymin + roiHeight; j++)
+                using (Image<Gray, float> bitmap = fMapMat.ToImage<Gray, float>())
+                using (Image<Gray, float> roiBitmap = new Image<Gray, float>(roiWidth, roiHeight))
+                using (Mat mask = Mat.Zeros(roiHeight, roiWidth, DepthType.Cv8U, 1))
                 {
-                    for (int i = xmin; i < xmin + roiWidth; i++)
+                    float[,,] dataFloat = bitmap.Data;
+                    float[,,] data = roiBitmap.Data;
+
+                    for (int j = ymin; j < ymin + roiHeight; j++)
                     {
-                        try
+                        for (int i = xmin; i < xmin + roiWidth; i++)
                         {
                             data[j - ymin, i - xmin, 0] = dataFloat[j, i, 0];
                         }
-                        catch (Exception ex2)
-                        {
-                            Console.WriteLine(ex2.Message);
-                        }
                     }
-                }
 
-                Mat mask = Mat.Zeros(roiHeight, roiWidth, DepthType.Cv8U, 1);
-                List<Point> pts = new List<Point>();
-                foreach (Point point in contours.ToArray())
-                {
-                    pts.Add(new Point(point.X - xmin, point.Y - ymin));
-                }
+                    List<Point> pts = new List<Point>();
+                    foreach (Point point in contours.ToArray())
+                    {
+                        pts.Add(new Point(point.X - xmin, point.Y - ymin));
+                    }
 
-                using (VectorOfPoint vp = new VectorOfPoint(pts.ToArray<Point>()))
-                using (VectorOfVectorOfPoint vvp = new VectorOfVectorOfPoint(vp))
-                {
-                    CvInvoke.FillPoly(mask, vvp, new MCvScalar(1));
-                }
+                    using (VectorOfPoint vp = new VectorOfPoint(pts.ToArray<Point>()))
+                    using (VectorOfVectorOfPoint vvp = new VectorOfVectorOfPoint(vp))
+                    {
+                        CvInvoke.FillPoly(mask, vvp, new MCvScalar(1));
+                    }
 
-                return CvInvoke.Mean(roiBitmap, mask).V0;
+                    return CvInvoke.Mean(roiBitmap, mask).V0;
+                }
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine(ex.Message + ex.StackTrace);
             }
 
             return 0;

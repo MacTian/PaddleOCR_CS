@@ -22,9 +22,12 @@
 
 - [ ] Record SHA-256 for every model and dictionary file.
 - [ ] Validate OCR detection, recognition, and classification models together.
-- [ ] Validate QR model absence leaves `readqr=false`.
+- [ ] Validate QR model absence leaves `readqr=false` after restart.
+- [ ] Validate `qrcontent` empty accepts any decoded QR and non-empty rejects mismatch.
 - [ ] Validate camera ID, search ROI, OCR ROI, offsets, and match threshold.
 - [ ] Verify an empty expected laser content produces NG, not false OK.
+- [ ] Verify invalid parameter edits (threshold, blocksize, imagesave) are rejected.
+- [ ] Verify saved NG images render Chinese diagnostics legibly.
 
 ## Hardware
 
@@ -39,5 +42,6 @@
 - [ ] Start without `app.cfg` and verify automatic migration.
 - [ ] Modify a parameter containing an apostrophe and restart the application.
 - [ ] Confirm invalid ROI and low template score produce visible NG diagnostics.
-- [ ] Confirm image history opens from the configured `imagespath`.
+- [ ] Confirm image history opens from the configured `imagespath` in order.
+- [ ] Confirm log rotation occurs when `log.txt` exceeds the configured size.
 - [ ] Back up and restore an existing production database from a copied file.

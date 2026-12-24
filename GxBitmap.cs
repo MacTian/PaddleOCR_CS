@@ -2,48 +2,34 @@ using GxIAPINET;
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
 
 namespace CV_app
 {
     public class GxBitmap : IDisposable
     {
-        private IGXDevice m_objIGXDevice = null;                ///<设备对像
+        private IGXDevice m_objIGXDevice = null;                ///<设备对象
         private bool m_bIsColor = false;               ///<是否支持彩色相机
         private byte[] m_byMonoBuffer = null;                ///<黑白相机buffer
-        private byte[] m_byColorBuffer = null;                ///<彩色相机buffer
-        private byte[] m_byRawBuffer = null;                ///<用于存储Raw图的Buffer
-        private int m_nPayloadSize = 0;                   ///<图像数据大小
+        private byte[] m_byColorBuffer = null;               ///<彩色相机buffer
         private int m_nWidth = 0;                   ///<图像宽度
         private int m_nHeigh = 0;                   ///<图像高度
         private Bitmap m_bitmapForSave = null;                ///<bitmap对象,仅供存储图像使用
         private const uint PIXEL_FORMATE_BIT = 0x00FF0000;          ///<用于与当前的数据格式进行与运算得到当前的数据位数
         private const uint GX_PIXEL_8BIT = 0x00080000;          ///<8位数据图像格式
-
-                                                                ///
-        private const int COLORONCOLOR = 3;
-
-        private const uint DIB_RGB_COLORS = 0;
-        private const uint SRCCOPY = 0x00CC0020;
-        private CWin32Bitmaps.BITMAPINFO m_objBitmapInfo = new CWin32Bitmaps.BITMAPINFO();
-        private IntPtr m_pBitmapInfo = IntPtr.Zero;
         private bool disposed;
 
         /// <summary>
-        /// 构造函数用于初始化设备对象与PictureBox控件对象
+        /// 构造函数用于初始化设备对象
         /// </summary>
         /// <param name="objIGXDevice">设备对象</param>
-        /// <param name="objPictureBox">图像显示控件</param>
         public GxBitmap(IGXDevice objIGXDevice)
         {
             m_objIGXDevice = objIGXDevice;
             string strValue = null;
             if (null != objIGXDevice)
             {
-                //获得图像原始数据大小、宽度、高度等
-                m_nPayloadSize = (int)objIGXDevice.GetRemoteFeatureControl().GetIntFeature("PayloadSize").GetValue();
+                //获得图像宽度、高度等
                 m_nWidth = (int)objIGXDevice.GetRemoteFeatureControl().GetIntFeature("Width").GetValue();
                 m_nHeigh = (int)objIGXDevice.GetRemoteFeatureControl().GetIntFeature("Height").GetValue();
 
@@ -60,54 +46,10 @@ namespace CV_app
             }
 
             //申请用于缓存图像数据的buffer
-            m_byRawBuffer = new byte[m_nPayloadSize];
             m_byMonoBuffer = new byte[__GetStride(m_nWidth, m_bIsColor) * m_nHeigh];
             m_byColorBuffer = new byte[__GetStride(m_nWidth, m_bIsColor) * m_nHeigh];
 
             __CreateBitmap(out m_bitmapForSave, m_nWidth, m_nHeigh, m_bIsColor);
-
-            //m_objGC = m_pic_ShowImage.CreateGraphics();
-            //m_pHDC = m_objGC.GetHdc();
-            if (m_bIsColor)
-            {
-                m_objBitmapInfo.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(CWin32Bitmaps.BITMAPINFOHEADER));
-                m_objBitmapInfo.bmiHeader.biWidth = m_nWidth;
-                m_objBitmapInfo.bmiHeader.biHeight = -m_nHeigh;
-                m_objBitmapInfo.bmiHeader.biPlanes = 1;
-                m_objBitmapInfo.bmiHeader.biBitCount = 24;
-                m_objBitmapInfo.bmiHeader.biCompression = 0;
-                m_objBitmapInfo.bmiHeader.biSizeImage = 0;
-                m_objBitmapInfo.bmiHeader.biXPelsPerMeter = 0;
-                m_objBitmapInfo.bmiHeader.biYPelsPerMeter = 0;
-                m_objBitmapInfo.bmiHeader.biClrUsed = 0;
-                m_objBitmapInfo.bmiHeader.biClrImportant = 0;
-            }
-            else
-            {
-                m_objBitmapInfo.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(CWin32Bitmaps.BITMAPINFOHEADER));
-                m_objBitmapInfo.bmiHeader.biWidth = m_nWidth;
-                m_objBitmapInfo.bmiHeader.biHeight = -m_nHeigh;
-                m_objBitmapInfo.bmiHeader.biPlanes = 1;
-                m_objBitmapInfo.bmiHeader.biBitCount = 8;
-                m_objBitmapInfo.bmiHeader.biCompression = 0;
-                m_objBitmapInfo.bmiHeader.biSizeImage = 0;
-                m_objBitmapInfo.bmiHeader.biXPelsPerMeter = 0;
-                m_objBitmapInfo.bmiHeader.biYPelsPerMeter = 0;
-                m_objBitmapInfo.bmiHeader.biClrUsed = 0;
-                m_objBitmapInfo.bmiHeader.biClrImportant = 0;
-
-                m_objBitmapInfo.bmiColors = new CWin32Bitmaps.RGBQUAD[256];
-                // 黑白图像需要初始化调色板
-                for (int i = 0; i < 256; i++)
-                {
-                    m_objBitmapInfo.bmiColors[i].rgbBlue = (byte)i;
-                    m_objBitmapInfo.bmiColors[i].rgbGreen = (byte)i;
-                    m_objBitmapInfo.bmiColors[i].rgbRed = (byte)i;
-                    m_objBitmapInfo.bmiColors[i].rgbReserved = (byte)i;
-                }
-            }
-            m_pBitmapInfo = Marshal.AllocHGlobal(2048);
-            Marshal.StructureToPtr(m_objBitmapInfo, m_pBitmapInfo, false);
         }
 
         public void Dispose()
@@ -121,153 +63,11 @@ namespace CV_app
                 m_bitmapForSave.Dispose();
                 m_bitmapForSave = null;
             }
-
-            if (m_pBitmapInfo != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(m_pBitmapInfo);
-                m_pBitmapInfo = IntPtr.Zero;
-            }
-        }
-
-        /// <summary>
-        /// 用于图像处理后并显示图像
-        /// </summary>
-        /// <param name="objCfg">图像处理参数配置对象</param>
-        /// <param name="objIBaseData">图像数据对象</param>
-        public void ShowImageProcess(IImageProcessConfig objCfg, IBaseData objIBaseData)
-        {
-            //检查图像是否改变并更新Buffer
-            __UpdateBufferSize(objIBaseData);
-
-            if (null != objIBaseData)
-            {
-                if (GX_FRAME_STATUS_LIST.GX_FRAME_STATUS_SUCCESS == objIBaseData.GetStatus())
-                {
-                    if (m_bIsColor)
-                    {
-                        IntPtr pBufferColor = objIBaseData.ImageProcess(objCfg);
-                        Marshal.Copy(pBufferColor, m_byColorBuffer, 0, __GetStride(m_nWidth, m_bIsColor) * m_nHeigh);
-                        //__ShowImage(m_byColorBuffer);
-                    }
-                    else
-                    {
-                        IntPtr pBufferMono = objIBaseData.ImageProcess(objCfg);
-                        Marshal.Copy(pBufferMono, m_byMonoBuffer, 0, __GetStride(m_nWidth, m_bIsColor) * m_nHeigh);
-
-                        //__ShowImage(m_byMonoBuffer);
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// 用于显示图像
-        /// </summary>
-        /// <param name="objIBaseData">图像数据对象</param>
-        public void Show(IBaseData objIBaseData)
-        {
-            GX_VALID_BIT_LIST emValidBits = GX_VALID_BIT_LIST.GX_BIT_0_7;
-
-            //检查图像是否改变并更新Buffer
-            __UpdateBufferSize(objIBaseData);
-
-            if (null != objIBaseData)
-            {
-                emValidBits = __GetBestValudBit(objIBaseData.GetPixelFormat());
-                if (GX_FRAME_STATUS_LIST.GX_FRAME_STATUS_SUCCESS == objIBaseData.GetStatus())
-                {
-                    if (m_bIsColor)
-                    {
-                        IntPtr pBufferColor = objIBaseData.ConvertToRGB24(emValidBits, GX_BAYER_CONVERT_TYPE_LIST.GX_RAW2RGB_NEIGHBOUR, false);
-                        Marshal.Copy(pBufferColor, m_byColorBuffer, 0, __GetStride(m_nWidth, m_bIsColor) * m_nHeigh);
-                        //__ShowImage(m_byColorBuffer);
-                    }
-                    else
-                    {
-                        IntPtr pBufferMono = IntPtr.Zero;
-                        if (__IsPixelFormat8(objIBaseData.GetPixelFormat()))
-                        {
-                            pBufferMono = objIBaseData.GetBuffer();
-                        }
-                        else
-                        {
-                            pBufferMono = objIBaseData.ConvertToRaw8(emValidBits);
-                        }
-                        Marshal.Copy(pBufferMono, m_byMonoBuffer, 0, __GetStride(m_nWidth, m_bIsColor) * m_nHeigh);
-
-                        //__ShowImage(m_byMonoBuffer);
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// 存储图像
-        /// </summary>
-        /// <param name="objIBaseData">图像数据对象</param>
-        /// <param name="strFilePath">显示图像文件名</param>
-        public void SaveBmp(IBaseData objIBaseData, string strFilePath)
-        {
-            GX_VALID_BIT_LIST emValidBits = GX_VALID_BIT_LIST.GX_BIT_0_7;
-
-            //检查图像是否改变并更新Buffer
-            __UpdateBufferSize(objIBaseData);
-
-            if (null != objIBaseData)
-            {
-                emValidBits = __GetBestValudBit(objIBaseData.GetPixelFormat());
-                if (m_bIsColor)
-                {
-                    IntPtr pBufferColor = objIBaseData.ConvertToRGB24(emValidBits, GX_BAYER_CONVERT_TYPE_LIST.GX_RAW2RGB_NEIGHBOUR, false);
-                    Marshal.Copy(pBufferColor, m_byColorBuffer, 0, __GetStride(m_nWidth, m_bIsColor) * m_nHeigh);
-                    __UpdateBitmapForSave(m_byColorBuffer);
-                }
-                else
-                {
-                    IntPtr pBufferMono = IntPtr.Zero;
-                    if (__IsPixelFormat8(objIBaseData.GetPixelFormat()))
-                    {
-                        pBufferMono = objIBaseData.GetBuffer();
-                    }
-                    else
-                    {
-                        pBufferMono = objIBaseData.ConvertToRaw8(emValidBits);
-                    }
-                    Marshal.Copy(pBufferMono, m_byMonoBuffer, 0, __GetStride(m_nWidth, m_bIsColor) * m_nHeigh);
-
-                    __UpdateBitmapForSave(m_byMonoBuffer);
-                }
-                m_bitmapForSave.Save(strFilePath, ImageFormat.Bmp);
-            }
-        }
-
-        /// <summary>
-        /// 存储Raw图像
-        /// </summary>
-        /// <param name="objIBaseData">图像数据对象</param>
-        /// <param name="strFilePath">显示图像文件名</param>
-        public void SaveRaw(IBaseData objIBaseData, string strFilePath)
-        {
-            Stream objFileStream = new FileStream(strFilePath, FileMode.Create);
-            BinaryWriter objSW = new BinaryWriter(objFileStream);
-
-            //检查图像是否改变并更新Buffer
-            __UpdateBufferSize(objIBaseData);
-
-            if (null != objIBaseData)
-            {
-                IntPtr pBufferRaw = objIBaseData.GetBuffer();
-                Marshal.Copy(pBufferRaw, m_byRawBuffer, 0, m_nPayloadSize);
-            }
-
-            objSW.Write(m_byRawBuffer);
-            objSW.Close();
-            objFileStream.Close();
         }
 
         ///<返回Bmp图像>
         ///获得bmp图像用于处理
-        /// </返回Bmp图像>
+        ///</返回Bmp图像>
         public Bitmap GetBmp(IBaseData objIBaseData)
         {
             GX_VALID_BIT_LIST emValidBits = GX_VALID_BIT_LIST.GX_BIT_0_7;
@@ -311,27 +111,15 @@ namespace CV_app
         {
             if (null != objIBaseData)
             {
-                if (__IsCompatible(m_bitmapForSave, m_nWidth, m_nHeigh, m_bIsColor))
-                {
-                    m_nPayloadSize = (int)objIBaseData.GetPayloadSize();
-                    m_nWidth = (int)objIBaseData.GetWidth();
-                    m_nHeigh = (int)objIBaseData.GetHeight();
-                }
-                else
-                {
-                    m_nPayloadSize = (int)objIBaseData.GetPayloadSize();
-                    m_nWidth = (int)objIBaseData.GetWidth();
-                    m_nHeigh = (int)objIBaseData.GetHeight();
+                int width = (int)objIBaseData.GetWidth();
+                int height = (int)objIBaseData.GetHeight();
+                if (width == m_nWidth && height == m_nHeigh)
+                    return;
 
-                    m_byRawBuffer = new byte[m_nPayloadSize];
-                    m_byMonoBuffer = new byte[__GetStride(m_nWidth, m_bIsColor) * m_nHeigh];
-                    m_byColorBuffer = new byte[__GetStride(m_nWidth, m_bIsColor) * m_nHeigh];
-
-                    //更新BitmapInfo
-                    m_objBitmapInfo.bmiHeader.biWidth = m_nWidth;
-                    m_objBitmapInfo.bmiHeader.biHeight = m_nHeigh;
-                    Marshal.StructureToPtr(m_objBitmapInfo, m_pBitmapInfo, false);
-                }
+                m_nWidth = width;
+                m_nHeigh = height;
+                m_byMonoBuffer = new byte[__GetStride(m_nWidth, m_bIsColor) * m_nHeigh];
+                m_byColorBuffer = new byte[__GetStride(m_nWidth, m_bIsColor) * m_nHeigh];
             }
         }
 
@@ -355,36 +143,10 @@ namespace CV_app
         }
 
         /// <summary>
-        /// 显示图像处理
-        /// </summary>
-        /// <param name="byBuffer">图像数据buffer</param>
-        //private void __ShowImage(byte[] byBuffer)
-        //{
-        //    if (null != m_pic_ShowImage)
-        //    {
-        //        CWin32Bitmaps.SetStretchBltMode(m_pHDC, COLORONCOLOR);
-        //        CWin32Bitmaps.StretchDIBits(
-        //                    m_pHDC,
-        //                    0,
-        //                    0,
-        //                    m_pic_ShowImage.Width,
-        //                    m_pic_ShowImage.Height,
-        //                    0,
-        //                    0,
-        //                    m_nWidth,
-        //                    m_nHeigh,
-        //                    byBuffer,
-        //                    m_pBitmapInfo,
-        //                    DIB_RGB_COLORS,
-        //                    SRCCOPY);
-        //    }
-        //}
-
-        /// <summary>
         /// 判断PixelFormat是否为8位
         /// </summary>
         /// <param name="emPixelFormatEntry">图像数据格式</param>
-        /// <returns>true为8为数据，false为非8位数据</returns>
+        /// <returns>true为8位数据，false为非8位数据</returns>
         private bool __IsPixelFormat8(GX_PIXEL_FORMAT_ENTRY emPixelFormatEntry)
         {
             bool bIsPixelFormat8 = false;
@@ -435,7 +197,6 @@ namespace CV_app
                     }
                 case GX_PIXEL_FORMAT_ENTRY.GX_PIXEL_FORMAT_MONO14:
                     {
-                        //暂时没有这样的数据格式待升级
                         break;
                     }
                 case GX_PIXEL_FORMAT_ENTRY.GX_PIXEL_FORMAT_MONO16:
@@ -444,7 +205,6 @@ namespace CV_app
                 case GX_PIXEL_FORMAT_ENTRY.GX_PIXEL_FORMAT_BAYER_GB16:
                 case GX_PIXEL_FORMAT_ENTRY.GX_PIXEL_FORMAT_BAYER_BG16:
                     {
-                        //暂时没有这样的数据格式待升级
                         break;
                     }
                 default:
@@ -477,11 +237,6 @@ namespace CV_app
         /// <summary>
         /// 判断是否兼容
         /// </summary>
-        /// <param name="bitmap">Bitmap对象</param>
-        /// <param name="nWidth">图像宽度</param>
-        /// <param name="nHeight">图像高度</param>
-        /// <param name="bIsColor">是否是彩色相机</param>
-        /// <returns>true为一样，false不一样</returns>
         private bool __IsCompatible(Bitmap bitmap, int nWidth, int nHeight, bool bIsColor)
         {
             if (bitmap == null
@@ -498,10 +253,6 @@ namespace CV_app
         /// <summary>
         /// 创建Bitmap
         /// </summary>
-        /// <param name="bitmap">Bitmap对象</param>
-        /// <param name="nWidth">图像宽度</param>
-        /// <param name="nHeight">图像高度</param>
-        /// <param name="bIsColor">是否是彩色相机</param>
         private void __CreateBitmap(out Bitmap bitmap, int nWidth, int nHeight, bool bIsColor)
         {
             bitmap = new Bitmap(nWidth, nHeight, __GetFormat(bIsColor));
@@ -519,10 +270,6 @@ namespace CV_app
         /// <summary>
         /// 更新和复制图像数据到Bitmap的buffer
         /// </summary>
-        /// <param name="bitmap">Bitmap对象</param>
-        /// <param name="nWidth">图像宽度</param>
-        /// <param name="nHeight">图像高度</param>
-        /// <param name="bIsColor">是否是彩色相机</param>
         private void __UpdateBitmap(Bitmap bitmap, byte[] byBuffer, int nWidth, int nHeight, bool bIsColor)
         {
             //给BitmapData加锁

@@ -10,7 +10,7 @@ using System.Text;
 
 namespace OcrLiteLib
 {
-    class CrnnNet
+    class CrnnNet : IDisposable
     {
         private readonly float[] MeanValues = { 127.5F, 127.5F, 127.5F };
         private readonly float[] NormValues = { 1.0F / 127.5F, 1.0F / 127.5F, 1.0F / 127.5F };
@@ -24,37 +24,58 @@ namespace OcrLiteLib
 
         ~CrnnNet()
         {
-            crnnNet.Dispose();
+            Dispose(false);
+        }
+
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        private void Dispose(bool disposing)
+        {
+            if (crnnNet != null)
+            {
+                crnnNet.Dispose();
+                crnnNet = null;
+            }
         }
 
         public void InitModel(string path, string keysPath, int numThread)
         {
+            SessionOptions op = new SessionOptions();
             try
             {
-                SessionOptions op = new SessionOptions();
                 op.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_EXTENDED;
                 op.InterOpNumThreads = numThread;
                 op.IntraOpNumThreads = numThread;
-                crnnNet = new InferenceSession(path, op);
+                var session = new InferenceSession(path, op);
+                if (crnnNet != null)
+                    crnnNet.Dispose();
+                crnnNet = session;
                 keys = InitKeys(keysPath);
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine(ex.Message + ex.StackTrace);
-                throw ex;
+                throw;
+            }
+            finally
+            {
+                op.Dispose();
             }
         }
         private List<string> InitKeys(string path)
         {
-            StreamReader sr = new StreamReader(path, Encoding.UTF8);
             List<string> keys = new List<string>();
-            String line;
-            while ((line = sr.ReadLine()) != null)
+            using (StreamReader sr = new StreamReader(path, Encoding.UTF8))
             {
-                //Console.WriteLine(line.ToString());
-                keys.Add(line);
+                String line;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    keys.Add(line);
+                }
             }
-            Console.WriteLine($"keys Size = {keys.Count}");
             return keys;
         }
 
@@ -80,30 +101,29 @@ namespace OcrLiteLib
             float scale = (float)crnnDstHeight / (float)src.Rows;
             int dstWidth = (int)((float)src.Cols * scale);
 
-            Mat srcResize = new Mat();
-            CvInvoke.Resize(src, srcResize, new Size(dstWidth, crnnDstHeight));
-            Tensor<float> inputTensors = OcrUtils.SubstractMeanNormalize(srcResize, MeanValues, NormValues);
-            var inputs = new List<NamedOnnxValue>
+            using (Mat srcResize = new Mat())
             {
-                NamedOnnxValue.CreateFromTensor("input", inputTensors)
-            };
-            try
-            {
-                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = crnnNet.Run(inputs))
+                CvInvoke.Resize(src, srcResize, new Size(dstWidth, crnnDstHeight));
+                Tensor<float> inputTensors = OcrUtils.SubstractMeanNormalize(srcResize, MeanValues, NormValues);
+                var inputs = new List<NamedOnnxValue>
                 {
-                    var resultsArray = results.ToArray();
-                    Console.WriteLine(resultsArray);
-                    float[] outputData = resultsArray[0].AsEnumerable<float>().ToArray();
+                    NamedOnnxValue.CreateFromTensor("input", inputTensors)
+                };
+                try
+                {
+                    using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = crnnNet.Run(inputs))
+                    {
+                        var resultsArray = results.ToArray();
+                        float[] outputData = resultsArray[0].AsEnumerable<float>().ToArray();
 
-                    int crnnRows = outputData.Count() / crnnCols;
+                        int crnnRows = outputData.Count() / crnnCols;
 
-                    return ScoreToTextLine(outputData, crnnRows, crnnCols);
+                        return ScoreToTextLine(outputData, crnnRows, crnnCols);
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(ex.Message + ex.StackTrace);
-                //throw ex;
+                catch
+                {
+                }
             }
 
             return textLine;
@@ -111,6 +131,9 @@ namespace OcrLiteLib
 
         private TextLine ScoreToTextLine(float[] srcData, int rows, int cols)
         {
+            if (keys == null)
+                throw new InvalidOperationException("OCR recognition model is not initialized.");
+
             StringBuilder sb = new StringBuilder();
             TextLine textLine = new TextLine();
 

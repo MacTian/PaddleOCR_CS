@@ -29,8 +29,13 @@ namespace CV_app
 
             if (Convert.ToBoolean(database.getValue("readqr")))
             {
-                if (!initQRCode(out modelError))
+                if (!TryInitializeQrCode(out modelError))
+                {
                     errors.Add(modelError);
+                    database.setValue("readqr", "false");
+                    if (GlobalVar.log != null)
+                        GlobalVar.log.AppandText("二维码初始化失败，已自动关闭二维码识别");
+                }
             }
             else
             {
@@ -113,7 +118,7 @@ namespace CV_app
             }
         }
 
-        private bool initQRCode(out string error)
+        public bool TryInitializeQrCode(out string error)
         {
             error = "";
             string detProto = database.getValue("detproto");

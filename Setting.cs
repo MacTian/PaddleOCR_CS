@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -172,24 +173,38 @@ namespace CV_app
 
         private void cmbReversX_SelectedIndexChanged(object sender, EventArgs e)
         {
-            IGXFeatureControl featureControl = CameraFeatureControl;
-            if (featureControl == null)
-                return;
-            bool bValue;
-            if (!bool.TryParse(cmbReverseX.Text, out bValue))
-                return;
-            featureControl.GetBoolFeature("ReverseX").SetValue(bValue);
+            try
+            {
+                IGXFeatureControl featureControl = CameraFeatureControl;
+                if (featureControl == null)
+                    return;
+                bool bValue;
+                if (!bool.TryParse(cmbReverseX.Text, out bValue))
+                    return;
+                featureControl.GetBoolFeature("ReverseX").SetValue(bValue);
+            }
+            catch (Exception ex)
+            {
+                GlobalVar.log.AppandText("设置水平镜像失败：" + ex.Message);
+            }
         }
 
         private void cmbReverseY_SelectedIndexChanged(object sender, EventArgs e)
         {
-            IGXFeatureControl featureControl = CameraFeatureControl;
-            if (featureControl == null)
-                return;
-            bool bValue;
-            if (!bool.TryParse(cmbReverseY.Text, out bValue))
-                return;
-            featureControl.GetBoolFeature("ReverseY").SetValue(bValue);
+            try
+            {
+                IGXFeatureControl featureControl = CameraFeatureControl;
+                if (featureControl == null)
+                    return;
+                bool bValue;
+                if (!bool.TryParse(cmbReverseY.Text, out bValue))
+                    return;
+                featureControl.GetBoolFeature("ReverseY").SetValue(bValue);
+            }
+            catch (Exception ex)
+            {
+                GlobalVar.log.AppandText("设置垂直镜像失败：" + ex.Message);
+            }
         }
 
         private void btnSave_Click(object sender, EventArgs e)
@@ -265,18 +280,37 @@ namespace CV_app
                 double visionox = circles[0].Center.X;
                 double visionoy = circles[0].Center.Y;
                 double visionor = circles[0].Radius;
-                double dlaseroa = Convert.ToDouble(database.getValue("laseroa"));
+                double dlaseroa = Convert.ToDouble(
+                    database.getValue("laseroa"),
+                    CultureInfo.InvariantCulture);
+                if (dlaseroa <= 0)
+                {
+                    MessageBox.Show("激光内径参数必须大于 0，请检查 mark_data。");
+                    return;
+                }
                 double scale = visionor / (dlaseroa / 2);
 
-                database.setValue("visionox", visionox.ToString());
-                database.setValue("visionoy", visionoy.ToString());
-                database.setValue("visionor", visionor.ToString());
-                database.setValue("scale", scale.ToString());
+                database.setValue(
+                    "visionox",
+                    visionox.ToString(CultureInfo.InvariantCulture));
+                database.setValue(
+                    "visionoy",
+                    visionoy.ToString(CultureInfo.InvariantCulture));
+                database.setValue(
+                    "visionor",
+                    visionor.ToString(CultureInfo.InvariantCulture));
+                database.setValue(
+                    "scale",
+                    scale.ToString(CultureInfo.InvariantCulture));
                 //throw new NotImplementedException();
                 Point txtLocation = new Point((int)(circles[0].Center.X - circles[0].Radius), (int)(circles[0].Center.Y - circles[0].Radius));
                 MCvScalar txtColor = new MCvScalar(0, 0, 255);
                 CvInvoke.PutText(src, "Calib Success!", txtLocation, FontFace.HersheySimplex, 1, txtColor, 2);
-                pictureBox1.Image = src.ToBitmap();
+                Bitmap calibrated = src.ToBitmap();
+                Image oldImage = pictureBox1.Image;
+                pictureBox1.Image = calibrated;
+                if (oldImage != null)
+                    oldImage.Dispose();
                 GlobalVar.log.AppandText("校准成功");
                 }
             }
@@ -292,14 +326,10 @@ namespace CV_app
             Camera camera = GlobalVar.camera;
             if (chkOutput.Checked)
             {
-                if (camera != null)
-                    camera.outPut = "true";
                 database.setValue("output", "true");
             }
             else
             {
-                if (camera != null)
-                    camera.outPut = "false";
                 database.setValue("output", "false");
                 if (camera != null)
                     camera.resultOutput(false);
@@ -456,7 +486,7 @@ namespace CV_app
             try
             {
                 ImageProcess imageProcess = new ImageProcess();
-                Bitmap bitmap = (Bitmap)pictureBox1.Image;
+                Bitmap bitmap = pictureBox1.Image as Bitmap;
                 if (bitmap == null)
                 {
                     MessageBox.Show("当前没有可预览图像。");
@@ -474,6 +504,13 @@ namespace CV_app
                     }
                     CvInvoke.Imshow("Preview", matImage);
                     CvInvoke.WaitKey(1);
+                    try
+                    {
+                        CvInvoke.DestroyWindow("Preview");
+                    }
+                    catch
+                    {
+                    }
                 }
             }
             catch (Exception ex)
@@ -737,36 +774,34 @@ namespace CV_app
             {
                 m_newPt = e.Location;
                 m_bDraw = false;
-                if (MessageBox.Show("确认", "Tips", MessageBoxButtons.OKCancel) == DialogResult.OK)
+                try
                 {
-                    try
+                    if (MessageBox.Show("确认", "Tips", MessageBoxButtons.OKCancel) == DialogResult.OK)
                     {
-                        if (m_pattern)
+                        try
                         {
-                            m_pattern = false;
-                            m_enable = false;
-                            savePattern();
+                            if (m_pattern)
+                                savePattern();
+                            else if (m_searchregion)
+                                saveSearchRegion();
+                            else if (m_ocrregion)
+                                saveOCRRegion();
                         }
-
-                        if (m_searchregion)
+                        catch (Exception ex)
                         {
-                            m_searchregion = false;
-                            m_enable = false;
-                            saveSearchRegion();
-                        }
-
-                        if (m_ocrregion)
-                        {
-                            m_ocrregion = false;
-                            m_enable = false;
-                            saveOCRRegion();
+                            GlobalVar.log.AppandText("保存区域失败：" + ex.Message);
+                            MessageBox.Show("保存区域失败：" + ex.Message);
                         }
                     }
-                    catch (Exception ex)
-                    {
-                        GlobalVar.log.AppandText("保存区域失败：" + ex.Message);
-                        MessageBox.Show("保存区域失败：" + ex.Message);
-                    }
+                }
+                finally
+                {
+                    m_pattern = false;
+                    m_searchregion = false;
+                    m_ocrregion = false;
+                    m_enable = false;
+                    m_bDraw = false;
+                    pictureBox1.Invalidate();
                 }
             }
         }
@@ -865,68 +900,19 @@ namespace CV_app
 
             if (checkBox1.Checked)
             {
-                string detProto = database.getValue("detproto");
-                string detModel = database.getValue("detmodel");
-                string supRsProto = database.getValue("suprsproto");
-                string supRsModel = database.getValue("suprsmodel");
-                bool isDetProtoExists = File.Exists(detProto);
-                if (!isDetProtoExists)
+                string error;
+                var parameters = new Parameters();
+                if (parameters.TryInitializeQrCode(out error))
                 {
-                    MessageBox.Show("模型文件不存在:" + detProto);
-                }
-                bool isDetModelExists = File.Exists(detModel);
-                if (!isDetModelExists)
-                {
-                    MessageBox.Show("模型文件不存在:" + detModel);
-                }
-                bool isSRProtoExists = File.Exists(supRsProto);
-                if (!isSRProtoExists)
-                {
-                    MessageBox.Show("模型文件不存在:" + supRsProto);
-                }
-                bool isSRModelExists = File.Exists(supRsModel);
-                if (!isSRModelExists)
-                {
-                    MessageBox.Show("Keys文件不存在:" + supRsModel);
-                }
-                if (isDetProtoExists && isDetModelExists && isSRProtoExists && isSRModelExists)
-                {
-                    try
-                    {
-                        var qrCode = new WeChatQRCode(
-                            detProto,
-                            detModel,
-                            supRsProto,
-                            supRsModel);
-                        WeChatQRCode oldQrCode;
-                        lock (GlobalVar.QrCodeLock)
-                        {
-                            oldQrCode = GlobalVar.qRCode;
-                            GlobalVar.qRCode = qrCode;
-                        }
-                        IDisposable disposableQrCode = oldQrCode as IDisposable;
-                        if (disposableQrCode != null)
-                            disposableQrCode.Dispose();
-                        database.setValue("readqr", "true");
-                    }
-                    catch (Exception ex)
-                    {
-                        ClearQrCode();
-                        database.setValue("readqr", "false");
-                        _loading = true;
-                        checkBox1.Checked = false;
-                        _loading = false;
-                        MessageBox.Show("二维码初始化失败：" + ex.Message);
-                    }
+                    database.setValue("readqr", "true");
                 }
                 else
                 {
-                    ClearQrCode();
                     database.setValue("readqr", "false");
                     _loading = true;
                     checkBox1.Checked = false;
                     _loading = false;
-                    MessageBox.Show("初始化失败，请确认解码模型文件夹和文件后，重新初始化！");
+                    MessageBox.Show("二维码初始化失败：" + error);
                 }
             }
             else

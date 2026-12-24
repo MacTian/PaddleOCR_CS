@@ -1,3 +1,4 @@
+using CV_app.Core;
 using Emgu.CV;
 using OcrLiteLib;
 using System.Collections.Concurrent;
@@ -10,10 +11,9 @@ namespace CV_app
         public static Setting frmSetting;
         public static Main frmMain;
         public static Camera camera = null;
-        public static OcrResult ocrResult;
         internal static WeChatQRCode qRCode;
         public static Mat templateImg;
-        public static int iCount, iNG;
+        public static readonly ProductionCounters Counters = new ProductionCounters();
         public static AppLogger log;
         public static readonly object OcrEngineLock = new object();
         public static readonly object QrCodeLock = new object();

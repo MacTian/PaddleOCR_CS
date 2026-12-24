@@ -16,22 +16,24 @@ namespace OcrLiteLib
             int cols = src.Cols;
             int rows = src.Rows;
             int channels = src.NumberOfChannels;
-            Image<Rgb, byte> srcImg = src.ToImage<Rgb, byte>();
-            byte[,,] imgData = srcImg.Data;
-            Tensor<float> inputTensor = new DenseTensor<float>(new[] { 1, channels, rows, cols });
-            for (int r = 0; r < rows; r++)
+            using (Image<Rgb, byte> srcImg = src.ToImage<Rgb, byte>())
             {
-                for (int c = 0; c < cols; c++)
+                byte[,,] imgData = srcImg.Data;
+                Tensor<float> inputTensor = new DenseTensor<float>(new[] { 1, channels, rows, cols });
+                for (int r = 0; r < rows; r++)
                 {
-                    for (int ch = 0; ch < channels; ch++)
+                    for (int c = 0; c < cols; c++)
                     {
-                        var value = imgData[r, c, ch];
-                        float data = (float)(value * normVals[ch] - meanVals[ch] * normVals[ch]);
-                        inputTensor[0, ch, r, c] = data;
+                        for (int ch = 0; ch < channels; ch++)
+                        {
+                            var value = imgData[r, c, ch];
+                            float data = (float)(value * normVals[ch] - meanVals[ch] * normVals[ch]);
+                            inputTensor[0, ch, r, c] = data;
+                        }
                     }
                 }
+                return inputTensor;
             }
-            return inputTensor;
         }
 
         public static Mat MakePadding(Mat src, int padding)
@@ -75,20 +77,28 @@ namespace OcrLiteLib
         public static List<Mat> GetPartImages(Mat src, List<TextBox> textBoxes)
         {
             List<Mat> partImages = new List<Mat>();
-            for (int i = 0; i < textBoxes.Count; ++i)
+            try
             {
-                Mat partImg = GetRotateCropImage(src, textBoxes[i].Points);
-                //Mat partImg = new Mat();
-                //GetRoiFromBox(src, partImg, textBoxes[i].Points);
-                partImages.Add(partImg);
+                for (int i = 0; i < textBoxes.Count; ++i)
+                {
+                    Mat partImg = GetRotateCropImage(src, textBoxes[i].Points);
+                    partImages.Add(partImg);
+                }
+                return partImages;
             }
-            return partImages;
+            catch
+            {
+                foreach (Mat partImage in partImages)
+                {
+                    if (partImage != null)
+                        partImage.Dispose();
+                }
+                throw;
+            }
         }
 
         public static Mat GetRotateCropImage(Mat src, List<Point> box)
         {
-            Mat image = new Mat();
-            src.CopyTo(image);
             List<Point> points = new List<Point>();
             points.AddRange(box);
 
@@ -100,8 +110,6 @@ namespace OcrLiteLib
             int bottom = collectY.Max();
 
             Rectangle rect = new Rectangle(left, top, right - left, bottom - top);
-            Mat imgCrop = new Mat(image, rect);
-
             for (int i = 0; i < points.Count; i++)
             {
                 var pt = points[i];
@@ -130,23 +138,31 @@ namespace OcrLiteLib
 
             PointF[] ptsSrc = { ptsSrc0, ptsSrc1, ptsSrc2, ptsSrc3 };
 
-            Mat M = CvInvoke.GetPerspectiveTransform(ptsSrc, ptsDst);
-
-            Mat partImg = new Mat();
-            CvInvoke.WarpPerspective(imgCrop, partImg, M,
-                                new Size(imgCropWidth, imgCropHeight), Inter.Nearest, Warp.Default,
-                               BorderType.Replicate);
-
-            if (partImg.Rows >= partImg.Cols * 1.5)
+            using (Mat imgCrop = new Mat(src, rect))
+            using (Mat M = CvInvoke.GetPerspectiveTransform(ptsSrc, ptsDst))
+            using (Mat partImg = new Mat())
             {
-                Mat srcCopy = new Mat();
-                CvInvoke.Transpose(partImg, srcCopy);
-                CvInvoke.Flip(srcCopy, srcCopy, 0);
-                return srcCopy;
-            }
-            else
-            {
-                return partImg;
+                CvInvoke.WarpPerspective(imgCrop, partImg, M,
+                                    new Size(imgCropWidth, imgCropHeight), Inter.Nearest, Warp.Default,
+                                   BorderType.Replicate);
+
+                if (partImg.Rows >= partImg.Cols * 1.5)
+                {
+                    Mat srcCopy = new Mat();
+                    try
+                    {
+                        CvInvoke.Transpose(partImg, srcCopy);
+                        CvInvoke.Flip(srcCopy, srcCopy, 0);
+                        return srcCopy;
+                    }
+                    catch
+                    {
+                        srcCopy.Dispose();
+                        throw;
+                    }
+                }
+
+                return partImg.Clone();
             }
         }
 

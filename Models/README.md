@@ -21,9 +21,19 @@ Models/
   sr.caffemodel
 ```
 
-OCR 模型必须来自受信任的 PaddleOCR 导出流程，并与 `OcrLib` 支持的输入
-格式一致。二维码模型来自部署环境确认过的 OpenCV WeChat QRCode 模型。
-`Pattern1.bmp` 由现场操作员通过“参数设置”生成。
+上述文件放在可执行程序同级的 `Models/` 目录（例如
+`bin/x64/Release/Models/`）。`app.cfg` 中的模型路径默认指向该目录；若路径
+失效，启动时会回退到本地默认路径并报告缺失文件。
 
-模型和模板都有版本与来源要求。升级前应记录 SHA-256，并在离线样本集上
-重新验证识别率和误判率。
+## 模型来源与导出
+
+- OCR 检测/识别/方向分类模型来自 PaddleOCR 官方模型，使用 `paddle2onnx`
+  导出为 ONNX；`OcrLib` 使用的输入节点名为检测 `input0`、识别和方向分类
+  `input`，升级模型时需确认节点名与输入尺寸兼容。
+- `ppocr_keys_v1.txt` 必须与识别模型的输出类别数一致。
+- 二维码 `detect.prototxt`/`detect.caffemodel` 与 `sr.prototxt`/`sr.caffemodel`
+  来自 OpenCV WeChat QRCode 模型，需在离线样本上验证检测效果。
+- `Pattern1.bmp` 由现场操作员在“参数设置”中框选特征后生成，是模板匹配的
+  唯一模板来源。
+- 升级模型前先记录 SHA-256（PowerShell：`Get-FileHash <file> -Algorithm SHA256`），
+  并在离线样本集上重新验证识别率和误判率。模型文件不提交到仓库。

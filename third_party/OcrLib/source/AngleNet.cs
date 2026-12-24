@@ -10,7 +10,7 @@ using System.Linq;
 
 namespace OcrLiteLib
 {
-    class AngleNet
+    class AngleNet : IDisposable
     {
         private readonly float[] MeanValues = { 127.5F, 127.5F, 127.5F };
         private readonly float[] NormValues = { 1.0F / 127.5F, 1.0F / 127.5F, 1.0F / 127.5F };
@@ -23,23 +23,44 @@ namespace OcrLiteLib
 
         ~AngleNet()
         {
-            angleNet.Dispose();
+            Dispose(false);
+        }
+
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        private void Dispose(bool disposing)
+        {
+            if (angleNet != null)
+            {
+                angleNet.Dispose();
+                angleNet = null;
+            }
         }
 
         public void InitModel(string path, int numThread)
         {
+            SessionOptions op = new SessionOptions();
             try
             {
-                SessionOptions op = new SessionOptions();
                 op.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_EXTENDED;
                 op.InterOpNumThreads = numThread;
                 op.IntraOpNumThreads = numThread;
-                angleNet = new InferenceSession(path);
+                var session = new InferenceSession(path, op);
+                if (angleNet != null)
+                    angleNet.Dispose();
+                angleNet = session;
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine(ex.Message + ex.StackTrace);
-                throw ex;
+                throw;
+            }
+            finally
+            {
+                op.Dispose();
             }
         }
 
@@ -85,7 +106,6 @@ namespace OcrLiteLib
                 {//all angle set to 1
                     mostAngleIndex = 1;
                 }
-                Console.WriteLine($"Set All Angle to mostAngleIndex({mostAngleIndex})");
                 for (int i = 0; i < angles.Count; ++i)
                 {
                     Angle angle = angles[i];
@@ -99,26 +119,25 @@ namespace OcrLiteLib
         private Angle GetAngle(Mat src)
         {
             Angle angle = new Angle();
-            Mat angleImg = AdjustTargetImg(src, angleDstWidth, angleDstHeight);
-            Tensor<float> inputTensors = OcrUtils.SubstractMeanNormalize(angleImg, MeanValues, NormValues);
-            var inputs = new List<NamedOnnxValue>
+            using (Mat angleImg = AdjustTargetImg(src, angleDstWidth, angleDstHeight))
             {
-                NamedOnnxValue.CreateFromTensor("input", inputTensors)
-            };
-            try
-            {
-                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = angleNet.Run(inputs))
+                Tensor<float> inputTensors = OcrUtils.SubstractMeanNormalize(angleImg, MeanValues, NormValues);
+                var inputs = new List<NamedOnnxValue>
                 {
-                    var resultsArray = results.ToArray();
-                    Console.WriteLine(resultsArray);
-                    float[] outputData = resultsArray[0].AsEnumerable<float>().ToArray();
-                    return ScoreToAngle(outputData, angleCols);
+                    NamedOnnxValue.CreateFromTensor("input", inputTensors)
+                };
+                try
+                {
+                    using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = angleNet.Run(inputs))
+                    {
+                        var resultsArray = results.ToArray();
+                        float[] outputData = resultsArray[0].AsEnumerable<float>().ToArray();
+                        return ScoreToAngle(outputData, angleCols);
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(ex.Message + ex.StackTrace);
-                //throw ex;
+                catch
+                {
+                }
             }
             return angle;
 
@@ -145,23 +164,34 @@ namespace OcrLiteLib
 
         private Mat AdjustTargetImg(Mat src, int dstWidth, int dstHeight)
         {
-            Mat srcResize = new Mat();
-            float scale = (float)dstHeight / (float)src.Rows;
-            int angleWidth = (int)((float)src.Cols * scale);
-            CvInvoke.Resize(src, srcResize, new Size(angleWidth, dstHeight));
-            Mat srcFit = new Mat(dstHeight, dstWidth, DepthType.Cv8U, 3);
-            //srcFit.SetTo(new MCvScalar(255,255,255));
-            if (angleWidth < dstWidth)
+            using (Mat srcResize = new Mat())
             {
-                CvInvoke.CopyMakeBorder(srcResize, srcFit, 0, 0, 0, dstWidth - angleWidth, BorderType.Isolated, new MCvScalar(255, 255, 255));
+                float scale = (float)dstHeight / (float)src.Rows;
+                int angleWidth = (int)((float)src.Cols * scale);
+                CvInvoke.Resize(src, srcResize, new Size(angleWidth, dstHeight));
+                Mat srcFit = new Mat(dstHeight, dstWidth, DepthType.Cv8U, 3);
+                try
+                {
+                    if (angleWidth < dstWidth)
+                    {
+                        CvInvoke.CopyMakeBorder(srcResize, srcFit, 0, 0, 0, dstWidth - angleWidth, BorderType.Isolated, new MCvScalar(255, 255, 255));
+                    }
+                    else
+                    {
+                        Rectangle rect = new Rectangle(0, 0, dstWidth, dstHeight);
+                        using (Mat partAngle = new Mat(srcResize, rect))
+                        {
+                            partAngle.CopyTo(srcFit);
+                        }
+                    }
+                    return srcFit;
+                }
+                catch
+                {
+                    srcFit.Dispose();
+                    throw;
+                }
             }
-            else
-            {
-                Rectangle rect = new Rectangle(0, 0, dstWidth, dstHeight);
-                Mat partAngle = new Mat(srcResize, rect);
-                partAngle.CopyTo(srcFit);
-            }
-            return srcFit;
         }
 
     }

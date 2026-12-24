@@ -28,7 +28,7 @@
 - Create: `tests/CV_app.Core.Tests/LatestFrameBufferTests.cs`
 
 - [x] Write failing tests for all required defaults, full-frame fallback, ROI rejection, match threshold, empty expected OCR, integer resize, relative image paths, and latest-only buffering.
-- [x] Run `/home/mac/.dotnet/dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj -v minimal` and confirm the tests fail because the core types do not exist.
+- [x] Run `dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj -v minimal` and confirm the tests fail because the core types do not exist.
 - [x] Implement C# 7.3-compatible core types with no WinForms or Emgu references.
 - [x] Re-run the test command and confirm all core tests pass.
 
@@ -111,7 +111,7 @@
 **Files:**
 - Verify: all modified files
 
-- [x] Run `/home/mac/.dotnet/dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj -v minimal` and require zero failures.
+- [x] Run `dotnet test tests/CV_app.Core.Tests/CV_app.Core.Tests.csproj -v minimal` and require zero failures.
 - [x] Run a read-only repository contract check for remaining absolute developer paths and hard-coded `D:\` storage paths.
 - [x] Run `git diff --check`.
 - [x] Report Windows-only build and hardware verification as remaining external requirements unless those dependencies are present.

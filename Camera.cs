@@ -3,10 +3,11 @@ using Emgu.CV;
 using Emgu.CV.CvEnum;
 using Emgu.CV.Structure;
 using GxIAPINET;
+using OcrLiteLib;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -22,12 +23,12 @@ namespace CV_app
         public IGXFeatureControl m_objIGXStreamFeatureControl;
         public IGXFeatureControl m_objIGXFeatureControl;
         public GxBitmap m_objGxBitmap;
-        public string outPut;
-        public ArrayList arrOutvalue;
 
         private readonly Database database = new Database();
         private readonly ImageProcess imageProcess = new ImageProcess();
-        private readonly object outputGate = new object();
+        private readonly ReadOCR readOCR = new ReadOCR();
+        private readonly ReadQR readQR = new ReadQR();
+        private readonly OutputPulsePolicy outputPulse = new OutputPulsePolicy();
         private readonly object currentFrameGate = new object();
         private readonly MCvScalar charColor = new MCvScalar(255, 0, 0);
         private readonly MCvScalar featureColor = new MCvScalar(0, 255, 0);
@@ -41,21 +42,9 @@ namespace CV_app
 
         public Camera()
         {
-            arrOutvalue = new ArrayList();
-        }
-
-        ~Camera()
-        {
-            Dispose(false);
         }
 
         public void Dispose()
-        {
-            Dispose(true);
-            GC.SuppressFinalize(this);
-        }
-
-        private void Dispose(bool disposing)
         {
             releaseCam();
         }
@@ -228,10 +217,8 @@ namespace CV_app
         public void ClearData()
         {
             resultOutput(false);
-            GlobalVar.iCount = 0;
-            GlobalVar.iNG = 0;
-            lock (outputGate)
-                arrOutvalue.Clear();
+            GlobalVar.Counters.Reset();
+            outputPulse.Reset();
             updateData();
         }
 
@@ -338,7 +325,6 @@ namespace CV_app
 
         private void ProcessFrame(Mat frame)
         {
-            var readOCR = new ReadOCR();
             Rectangle region;
             string error;
             if (!readOCR.TryMatchTemplate(frame, out region, out error))
@@ -347,7 +333,8 @@ namespace CV_app
                 return;
             }
 
-            using (Mat ocrImage = new Mat(frame, region).Clone())
+            using (Mat roi = new Mat(frame, region))
+            using (Mat ocrImage = roi.Clone())
             {
                 if (Convert.ToBoolean(database.getValue("imageprocess")))
                 {
@@ -358,51 +345,71 @@ namespace CV_app
                     }
                 }
 
-                GlobalVar.ocrResult = readOCR.recognizeText(ocrImage);
-                if (GlobalVar.ocrResult == null)
+                OcrResult ocrResult = readOCR.recognizeText(ocrImage);
+                if (ocrResult == null)
                 {
                     HandleFailure(frame, region, "OCR 未返回识别结果。");
                     return;
                 }
 
-                bool qrFailed = false;
-                if (string.Equals(
-                    database.getValue("readqr"),
-                    "true",
-                    StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    List<string> codes;
-                    if (!new ReadQR().TryDecode(frame, out codes, out error))
+                    bool qrFailed = false;
+                    if (string.Equals(
+                        database.getValue("readqr"),
+                        "true",
+                        StringComparison.OrdinalIgnoreCase))
                     {
-                        qrFailed = true;
-                        Log(error);
+                        List<string> codes;
+                        if (!readQR.TryDecode(frame, out codes, out error))
+                        {
+                            qrFailed = true;
+                            Log(error);
+                        }
+                        else
+                        {
+                            bool qrNg;
+                            QrResultPolicy.TryEvaluate(
+                                codes,
+                                database.getValue("qrcontent"),
+                                out qrNg);
+                            if (qrNg)
+                            {
+                                qrFailed = true;
+                                error = "二维码内容不匹配。";
+                            }
+                        }
                     }
-                }
 
-                bool textNg = readOCR.checkResult(GlobalVar.ocrResult.StrRes);
-                if (qrFailed && !textNg)
-                    GlobalVar.iNG += 1;
-                result = textNg || qrFailed;
-                ApplyOutputDecision(result);
-                DrawResult(frame, region, result, error);
-                UpdateUi(frame, ocrImage, GlobalVar.ocrResult.StrRes);
-                GlobalVar.iCount += 1;
-                updateData();
-                saveImage(frame);
+                    bool textNg = readOCR.checkResult(ocrResult.StrRes);
+                    if (qrFailed && !textNg)
+                        GlobalVar.Counters.IncrementNg();
+                    result = textNg || qrFailed;
+                    ApplyOutputDecision(result);
+                    DrawResult(frame, region, result, error);
+                    UpdateUi(frame, ocrImage, ocrResult.StrRes);
+                    GlobalVar.Counters.IncrementTotal();
+                    updateData();
+                    saveImage(frame, error);
+                }
+                finally
+                {
+                    ocrResult.Dispose();
+                }
             }
         }
 
         private void HandleFailure(Mat frame, Rectangle region, string error)
         {
             result = true;
-            GlobalVar.iNG += 1;
+            GlobalVar.Counters.IncrementNg();
             Log("检测失败：" + error);
             ApplyOutputDecision(true);
             DrawResult(frame, region, true, error);
             UpdateUi(frame, null, error);
-            GlobalVar.iCount += 1;
+            GlobalVar.Counters.IncrementTotal();
             updateData();
-            saveImage(frame);
+            saveImage(frame, error);
         }
 
         private void ApplyOutputDecision(bool isNg)
@@ -415,26 +422,12 @@ namespace CV_app
                 return;
             }
 
-            lock (outputGate)
-            {
-                if (isNg)
-                {
-                    int outGap = Convert.ToInt32(database.getValue("outgap"));
-                    arrOutvalue.Add(GlobalVar.iCount + outGap);
-                }
-
-                bool output = false;
-                for (int index = arrOutvalue.Count - 1; index >= 0; index--)
-                {
-                    int value = (int)arrOutvalue[index];
-                    if (value == GlobalVar.iCount)
-                        output = true;
-                    if (value <= GlobalVar.iCount)
-                        arrOutvalue.RemoveAt(index);
-                }
-
-                resultOutput(output);
-            }
+            int outGap = Convert.ToInt32(database.getValue("outgap"));
+            bool output = outputPulse.Record(
+                GlobalVar.Counters.Total,
+                isNg,
+                outGap);
+            resultOutput(output);
         }
 
         private static void DrawResult(
@@ -461,18 +454,6 @@ namespace CV_app
 
             if (!region.IsEmpty)
                 CvInvoke.Rectangle(frame, region, color, 1);
-            if (!string.IsNullOrEmpty(error))
-            {
-                CvInvoke.PutText(
-                    frame,
-                    error,
-                    new Point(10, 30),
-                    FontFace.HersheySimplex,
-                    0.6,
-                    color,
-                    1,
-                    LineType.AntiAlias);
-            }
         }
 
         private void UpdateUi(Mat frame, Mat ocrImage, string text)
@@ -622,6 +603,20 @@ namespace CV_app
         private void __DeviceOfflineCallbackPro(object obj)
         {
             Log("相机已离线");
+            Main main = GlobalVar.frmMain;
+            if (main == null || main.IsDisposed)
+                return;
+            try
+            {
+                main.BeginInvoke(new MethodInvoker(delegate
+                {
+                    if (!main.IsDisposed)
+                        main.HandleCameraOffline();
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+            }
         }
 
         public void updateData()
@@ -629,11 +624,14 @@ namespace CV_app
             Main main = GlobalVar.frmMain;
             if (main == null || main.IsDisposed)
                 return;
-            SetLabel(main.lblTotal, GlobalVar.iCount.ToString());
-            SetLabel(main.lblNG, GlobalVar.iNG.ToString());
+            int total;
+            int ng;
+            GlobalVar.Counters.Snapshot(out total, out ng);
+            SetLabel(main.lblTotal, total.ToString());
+            SetLabel(main.lblNG, ng.ToString());
         }
 
-        private void saveImage(Mat frame)
+        private void saveImage(Mat frame, string error)
         {
             try
             {
@@ -658,10 +656,21 @@ namespace CV_app
                 string root = PathResolver.ResolveAgainstBase(
                     AppDomain.CurrentDomain.BaseDirectory,
                     database.getValue("imagespath"));
-                long freeMb = DiskSpace.GetHardDiskFreeSpaceForPath(root);
-                if (freeMb < 1000)
+                long minFreeMb = 1000;
+                long configuredMinFree;
+                if (long.TryParse(
+                    database.getValue("mindiskfree"),
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out configuredMinFree)
+                    && configuredMinFree >= 0)
                 {
-                    Log("磁盘空间不足1000M，跳过保存：" + root);
+                    minFreeMb = configuredMinFree;
+                }
+                long freeMb = DiskSpace.GetHardDiskFreeSpaceForPath(root);
+                if (freeMb < minFreeMb)
+                {
+                    Log("磁盘空间不足" + minFreeMb + "M，跳过保存：" + root);
                     return;
                 }
 
@@ -675,7 +684,18 @@ namespace CV_app
                     + now.ToString("yyyy_MM_dd_HH_mm_ss_fff", CultureInfo.InvariantCulture)
                     + ".bmp";
                 string path = Path.Combine(datedDirectory, fileName);
-                if (CvInvoke.Imwrite(path, frame))
+
+                bool saved;
+                if (string.IsNullOrEmpty(error))
+                {
+                    saved = CvInvoke.Imwrite(path, frame);
+                }
+                else
+                {
+                    saved = SaveWithDiagnosticText(frame, path, error);
+                }
+
+                if (saved)
                     Log("保存图像:" + path);
                 else
                     Log("保存图像失败:" + path);
@@ -683,6 +703,19 @@ namespace CV_app
             catch (Exception ex)
             {
                 Log("保存图像失败：" + ex.Message);
+            }
+        }
+
+        private bool SaveWithDiagnosticText(Mat frame, string path, string error)
+        {
+            using (Bitmap bitmap = frame.ToBitmap())
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+            using (Font font = new Font("Microsoft YaHei", 16f, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (Brush brush = new SolidBrush(result ? Color.Red : Color.LimeGreen))
+            {
+                graphics.DrawString(error, font, brush, 10f, 10f);
+                bitmap.Save(path, ImageFormat.Bmp);
+                return true;
             }
         }
 

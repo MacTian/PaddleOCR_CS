@@ -1,3 +1,4 @@
+using CV_app.Core;
 using System;
 using System.Windows.Forms;
 
@@ -56,10 +57,12 @@ namespace CV_app
 
         private void btnFile_Click(object sender, EventArgs e)
         {
-            OpenFileDialog dlg = new OpenFileDialog();
-            if (dlg.ShowDialog() == DialogResult.OK)
+            using (OpenFileDialog dlg = new OpenFileDialog())
             {
-                txtValue.Text = dlg.FileName;
+                if (dlg.ShowDialog() == DialogResult.OK)
+                {
+                    txtValue.Text = dlg.FileName;
+                }
             }
         }
 
@@ -82,16 +85,44 @@ namespace CV_app
         {
             if (_value != value)
             {
+                string error;
+                if (!ParameterValidator.TryValidate(ename, _value, out error))
+                {
+                    MessageBox.Show(
+                        this,
+                        error,
+                        "参数校验失败",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
                 try
                 {
-                    GlobalVar.ZAppParam_CCDs[ename].value = _value;
-                    GlobalVar.frmSetting.BuildDataGridView();
-                    GlobalVar.log.AppandText("修改参数" + ename + ":由" + value + "修改为" + _value);
+                    AppParam_CCD parameter;
+                    if (!GlobalVar.ZAppParam_CCDs.TryGetValue(ename, out parameter))
+                    {
+                        MessageBox.Show(
+                            this,
+                            "找不到参数：" + ename,
+                            "参数保存失败",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Error);
+                        return;
+                    }
+
+                    parameter.value = _value;
+                    if (GlobalVar.frmSetting != null)
+                        GlobalVar.frmSetting.BuildDataGridView();
+                    if (GlobalVar.log != null)
+                        GlobalVar.log.AppandText("修改参数" + ename + ":由" + value + "修改为" + _value);
+                    this.DialogResult = DialogResult.OK;
                     this.Close();
                 }
                 catch (Exception ex)
                 {
-                    GlobalVar.log.AppandText("保存参数失败：" + ex.Message);
+                    if (GlobalVar.log != null)
+                        GlobalVar.log.AppandText("保存参数失败：" + ex.Message);
                     MessageBox.Show(
                         this,
                         "保存参数失败：" + ex.Message,

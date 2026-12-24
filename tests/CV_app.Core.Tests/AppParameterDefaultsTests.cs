@@ -18,8 +18,8 @@ namespace CV_app.Core.Tests
                 "engserver", "erodex", "erodey", "filtersize", "hoffset",
                 "imageprocess", "imagesave", "imagespath", "keyspath",
                 "lasercontent", "laseroa", "laserob", "laserox", "laseroy",
-                "mark_data", "matchthreshold", "outgap", "output", "rangex",
-                "rangey", "readqr", "recpath", "recpath_server", "scale",
+                "mark_data", "matchthreshold", "mindiskfree", "outgap", "output", "rangex",
+                "qrcontent", "rangey", "readqr", "recpath", "recpath_server", "scale",
                 "sheight", "suprsmodel", "suprsproto", "swidth", "visionor",
                 "visionox", "visionoy", "woffset", "xoffset", "xstart",
                 "yoffset", "ystart"

@@ -79,23 +79,8 @@ namespace CV_app
             return value;
         }
     }
-    // 标刻卡参数
-    public class AppParam_Laser : ParamBase
-    {
-        
-    }
     // CCD 参数
     public class AppParam_CCD : ParamBase
     {
-    }
-    // 其他参数
-    public class AppParam_Other : ParamBase
-    {
-    }
-
-    // 产品参数
-    public class ProParam : ParamBase
-    {
-
     }
 }
